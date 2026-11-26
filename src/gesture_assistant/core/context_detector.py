@@ -79,14 +79,11 @@ def read_windows_foreground():
     kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel.CloseHandle.restype = wintypes.BOOL
-    import pygetwindow
-
-    window = pygetwindow.getActiveWindow()
-    hwnd = getattr(window, "_hWnd", None) if window is not None else None
-    if not hwnd or hwnd != user.GetForegroundWindow():
+    hwnd = user.GetForegroundWindow()
+    if not hwnd:
         return None
     pid = wintypes.DWORD()
-    if not user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+    if not user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value:
         return None
     handle = kernel.OpenProcess(0x1000, False, pid.value)
     if not handle:
@@ -101,7 +98,6 @@ def read_windows_foreground():
         return Foreground(int(hwnd), pid.value, buffer.value)
     finally:
         kernel.CloseHandle(handle)
-
 
 class ContextDetector:
     def __init__(self, reader=read_windows_foreground, clock=clock_ms):

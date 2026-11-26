@@ -1,21 +1,20 @@
 import csv
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
-    QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea,
-    QCheckBox, QLineEdit, QSpinBox, QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from src.gesture_assistant.ui import tokens
 from src.gesture_assistant.ui.appearance import AppearancePage
 from src.gesture_assistant.ui.calibration import CalibrationPage
 from src.gesture_assistant.ui.display_names import PROFILES, action_name
-
-from copy import deepcopy
+from src.gesture_assistant.ui.widgets import ComboBox, FadeStack, Toggle
 
 
 def label(text, role="secondary"):
@@ -26,11 +25,11 @@ def label(text, role="secondary"):
     return widget
 
 
-def card():
+def panel():
     frame = QFrame()
-    frame.setProperty("role", "card")
+    frame.setProperty("role", "panel")
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setContentsMargins(22, 20, 22, 20)
     layout.setSpacing(tokens.SPACE)
     return frame, layout
 
@@ -38,8 +37,22 @@ def card():
 def scroll(widget):
     area = QScrollArea()
     area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
     area.setWidget(widget)
     return area
+
+
+def section(title, subtitle, body):
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    layout.addWidget(label(title, "title"))
+    layout.addWidget(label(subtitle))
+    layout.addSpacing(16)
+    layout.addWidget(body, 1)
+    body.show()
+    return page
 
 
 def app_icon():
@@ -62,84 +75,42 @@ def app_icon():
 
 
 class Workspace(QWidget):
+    PAGES = ("Sterowanie", "Historia", "Ustawienia", "Kalibracja")
+
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        window.setMinimumSize(1260, 720)
         preview, bindings, parameters = (window._tabs.widget(i) for i in range(3))
         while window._tabs.count():
             window._tabs.removeTab(0)
         self.setObjectName("Workspace")
-        layout = QHBoxLayout(self)
-        sidebar, nav = card()
-        sidebar.setFixedWidth(216)
-        layout.setSpacing(16)
-        brand = label("Gesture Assistant", "brand")
-        brand.setWordWrap(True)
-        nav.addWidget(brand)
-        self.pages = QStackedWidget()
-        self.nav = []
-        for index, text in enumerate(("Start", "Podgląd i sterowanie", "Historia", "Ustawienia", "Kalibracja gestów")):
-            button = QPushButton(text)
-            button.setCheckable(True)
-            button.setProperty("nav", True)
-            button.clicked.connect(lambda checked=False, i=index: self.navigate(i))
-            nav.addWidget(button)
-            self.nav.append(button)
-        nav.addStretch()
-        self.source = label("Źródło: kamera nieaktywna")
-        nav.addWidget(self.source)
+        self._state_text = ""
+        icon = app_icon()
+        window.setWindowIcon(icon)
 
-        help_button = QPushButton("Pomoc")
-        help_button.clicked.connect(self.help)
-        nav.addWidget(help_button)
-        layout.addWidget(sidebar)
-        layout.addWidget(self.pages, 1)
-        self.pages.addWidget(self._build_dashboard())
-        self.pages.addWidget(scroll(preview))
-        history, panel = card()
-        panel.addWidget(label("Historia sesji", "title"))
-        self.filter = QComboBox()
-        self.filter.addItems(("Wszystkie wyniki", "Wykonane", "Symulacje", "Odmowy i błędy"))
-        self.filter.currentIndexChanged.connect(self.refresh_history)
-        panel.addWidget(self.filter)
-        self.rows = QListWidget()
-        self.rows.currentRowChanged.connect(self.details)
-        panel.addWidget(self.rows, 1)
-        self.detail = label("Brak zapisanych wyników w tej sesji.")
-        panel.addWidget(self.detail)
-        controls = QHBoxLayout()
-        self.export_button = QPushButton("Eksportuj widoczne do CSV")
-        self.export_button.clicked.connect(self.export)
-        controls.addWidget(self.export_button)
-        self.clear_button = QPushButton("Usuń historię sesji")
-        self.clear_button.clicked.connect(self.clear)
-        controls.addWidget(self.clear_button)
-        panel.addLayout(controls)
-        self.pages.addWidget(history)
-        self.settings_tabs = QTabWidget()
-        self.settings_tabs.setObjectName("SettingsTabs")
-        self.settings_tabs.setDocumentMode(True)
-        self.settings_tabs.tabBar().setUsesScrollButtons(True)
-        self.settings_tabs.tabBar().setExpanding(False)
-        self.settings_tabs.addTab(bindings, "Profile akcji")
-        self.settings_tabs.addTab(parameters, "Gesty i ruchy")
-        self.settings_tabs.addTab(self._build_camera_settings(), "Kamera")
-        self.settings_tabs.addTab(self._build_confirmation_settings(),
-                                 "Potwierdzenie akcji i bezpieczeństwo")
-        container, options = card()
-        options.addWidget(label("Ustawienia", "title"))
-        self.settings_tabs.addTab(self._build_screenshot_settings(), "Zrzuty ekranu")
-        self.settings_tabs.addTab(scroll(AppearancePage(window)), "Wygląd")
-        options.addWidget(self.settings_tabs, 1)
-        self.pages.addWidget(container)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header(icon))
+
+        self.pages = FadeStack()
+        self.pages.addWidget(preview)
+        self.pages.addWidget(self._build_history())
+        self.pages.addWidget(self._build_settings(bindings, parameters))
         self.calibration = CalibrationPage(window)
         self.pages.addWidget(scroll(self.calibration))
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(32, 18, 32, 18)
+        body_layout.addWidget(self.pages)
+        root.addWidget(body, 1)
+
         self.visible_records = []
         self.navigate(0)
         self.refresh_history()
+        self.refresh_dashboard()
         self.tray = None
-        icon = app_icon()
-        window.setWindowIcon(icon)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(icon, window)
             self.tray.setToolTip("GestureAssistant")
@@ -151,101 +122,148 @@ class Workspace(QWidget):
             self.tray.activated.connect(self.activate_tray)
             self.tray.show()
 
-    def _build_dashboard(self):
+    def _build_header(self, icon):
+        header = QFrame()
+        header.setObjectName("Header")
+        header.setFixedHeight(74)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(32, 0, 32, 0)
+        layout.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(icon.pixmap(28, 28))
+        logo.setFixedSize(30, 30)
+        layout.addWidget(logo)
+        brand = label("Gesture Assistant", "brand")
+        brand.setWordWrap(False)
+        layout.addWidget(brand)
+        layout.addStretch(1)
+        segment = QFrame()
+        segment.setObjectName("Segment")
+        segment_layout = QHBoxLayout(segment)
+        segment_layout.setContentsMargins(0, 0, 0, 0)
+        segment_layout.setSpacing(6)
+        self.nav = []
+        for index, text in enumerate(self.PAGES):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.setProperty("nav", "seg")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, i=index: self.navigate(i))
+            segment_layout.addWidget(button)
+            self.nav.append(button)
+        layout.addWidget(segment)
+        layout.addStretch(1)
+        self.state_pill = QLabel("")
+        self.state_pill.setProperty("role", "pill")
+        layout.addWidget(self.state_pill)
+        help_button = QPushButton("Pomoc")
+        help_button.setProperty("ghost", True)
+        help_button.clicked.connect(self.help)
+        layout.addWidget(help_button)
+        return header
+
+    def _build_history(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        hero, content = card()
-        content.addWidget(label("PANEL STARTOWY"))
-        content.addWidget(label("Przygotuj sterowanie gestami", "title"))
-        self.dashboard_state = label("", "status")
-        content.addWidget(self.dashboard_state)
-        buttons = QHBoxLayout()
-        for title, handler, primary in (
-            ("Przygotuj kamerę", self.prepare, True),
-            ("Uruchom demo bez akcji", self.open_demo, False),
-        ):
-            button = QPushButton(title)
-            button.setProperty("primary", primary)
-            button.clicked.connect(handler)
-            buttons.addWidget(button)
-        buttons.addStretch()
-        content.addLayout(buttons)
-        layout.addWidget(hero)
-
-        profiles, content = card()
-        content.addWidget(label("Profil pracy", "title"))
-        content.addWidget(label("Wybierz profil bez uruchamiania kamery. "
-                                "Zmiana profilu nie włącza sterowania."))
-        descriptions = {
-            "Auto": "Dobiera profil do aktywnego okna.",
-            "Teams": "Mikrofon, kamera i spotkanie.",
-            "Browser": "Nawigacja, karty i strony internetowe.",
-            "Presentation": "Sterowanie pokazem slajdów.",
-            "Media": "Odtwarzanie, utwory i głośność.",
-            "System": "Dozwolone czynności systemowe.",
-        }
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        self.dashboard_profiles = {}
-        for index, (key, description) in enumerate(descriptions.items()):
-            frame, tile = card()
-            button = QPushButton(PROFILES[key])
-            button.setCheckable(True)
-            button.setProperty("nav", True)
-            button.clicked.connect(lambda checked=False, mode=key: self._choose_profile(mode))
-            tile.addWidget(button)
-            tile.addWidget(label(description))
-            tile.addStretch()
-            grid.addWidget(frame, index // 2, index % 2)
-            self.dashboard_profiles[key] = button
-        content.addLayout(grid)
-        layout.addWidget(profiles)
-
-        activity, content = card()
-        content.addWidget(label("Ostatnie wykonane akcje", "title"))
-        self.recent = label("Brak wykonanych akcji w tej sesji.")
+        top = QHBoxLayout()
+        top.addWidget(label("Historia sesji", "title"), 1)
+        self.filter = ComboBox()
+        self.filter.addItems(("Wszystkie wyniki", "Wykonane", "Symulacje", "Odmowy i błędy"))
+        self.filter.setMinimumWidth(220)
+        self.filter.currentIndexChanged.connect(self.refresh_history)
+        top.addWidget(self.filter)
+        layout.addLayout(top)
+        body = QHBoxLayout()
+        body.setSpacing(24)
+        self.rows = QListWidget()
+        self.rows.currentRowChanged.connect(self.details)
+        body.addWidget(self.rows, 1)
+        side, content = panel()
+        side.setFixedWidth(340)
+        content.addWidget(label("Szczegóły", "h3"))
+        self.detail = label("Brak zapisanych wyników w tej sesji.")
+        content.addWidget(self.detail)
+        self.recent = label("Brak wykonanych akcji w tej sesji.", "caption")
+        content.addStretch()
+        content.addWidget(label("Ostatnio wykonane", "h3"))
         content.addWidget(self.recent)
-        history = QPushButton("Otwórz historię sesji")
-        history.clicked.connect(lambda: self.navigate(2))
-        content.addWidget(history)
-        layout.addWidget(activity)
-        layout.addStretch()
-        return scroll(page)
+        self.export_button = QPushButton("Eksportuj widoczne do CSV")
+        self.export_button.clicked.connect(self.export)
+        self.clear_button = QPushButton("Usuń historię sesji")
+        self.clear_button.clicked.connect(self.clear)
+        content.addWidget(self.export_button)
+        content.addWidget(self.clear_button)
+        body.addWidget(side)
+        layout.addLayout(body, 1)
+        return page
 
-    def _choose_profile(self, mode):
-        if self.window._demo:
-            self.refresh_dashboard()
-            return
-        combo = self.window._mode_combo
-        if self.window._config["mode"] != mode:
-            self.window._on_mode_changed(mode)
-        previous = combo.blockSignals(True)
-        combo.setCurrentIndex(combo.findData(self.window._config["mode"]))
-        combo.blockSignals(previous)
-        self.refresh_dashboard()
+    def _build_settings(self, bindings, parameters):
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(32)
+        rail = QFrame()
+        rail.setProperty("role", "rail")
+        rail.setFixedWidth(236)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(0, 0, 14, 0)
+        rail_layout.setSpacing(4)
+        rail_layout.addWidget(label("Ustawienia", "title"))
+        rail_layout.addSpacing(14)
+        self.settings_pages = FadeStack()
+        self.settings_nav = []
+        items = (
+            ("Przypisania akcji", "Wybierz akcję dla każdego gestu i ruchu.", bindings),
+            ("Gesty i ruchy", "Czułość, czas przytrzymania i przerwy między akcjami.", parameters),
+            ("Kamera", "Urządzenie, liczba klatek i rozdzielczość.", self._build_camera_settings()),
+            ("Bezpieczeństwo", "Dopuszczenie akcji wrażliwych i tryb symulacji.",
+             self._build_confirmation_settings()),
+            ("Zrzuty ekranu", "Folder zapisu i kopiowanie do schowka.",
+             self._build_screenshot_settings()),
+            ("Wygląd", "Kolory akcentu zapisane dla tego użytkownika.",
+             scroll(AppearancePage(self.window))),
+        )
+        for index, (title, subtitle, body) in enumerate(items):
+            button = QPushButton(title)
+            button.setCheckable(True)
+            button.setProperty("nav", "side")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, i=index: self.show_settings(i))
+            rail_layout.addWidget(button)
+            self.settings_nav.append(button)
+            self.settings_pages.addWidget(section(title, subtitle, body))
+        rail_layout.addStretch()
+        layout.addWidget(rail)
+        layout.addWidget(self.settings_pages, 1)
+        self.show_settings(0)
+        return page
+
+    def show_settings(self, index):
+        self.settings_pages.setCurrentIndex(index)
+        for i, button in enumerate(self.settings_nav):
+            button.setChecked(i == index)
 
     def refresh_dashboard(self):
-        if self.pages.currentIndex() != 0:
-            return
-        config = self.window._config
-        mode = config["mode"]
-        if self.window._demo:
+        window = self.window
+        mode = window._config["mode"]
+        if window._demo:
             state = "Demo · tylko podgląd"
-        elif self.window._worker is None:
+        elif window._worker is None:
             state = "Kamera nieaktywna"
-        elif not self.window._runtime.is_running:
+        elif not window._runtime.is_running:
             state = "Konsument akcji nieaktywny"
-        elif self.window._runtime.safety.paused:
+        elif window._runtime.safety.paused:
             state = "Akcje wstrzymane"
-        elif self.window._runtime.executor.dry_run:
+        elif window._runtime.executor.dry_run:
             state = "Symulacja włączona"
         else:
             state = "Sterowanie włączone"
-        self.dashboard_state.setText(f"{PROFILES.get(mode, mode)}  ·  {state}")
-        for key, button in self.dashboard_profiles.items():
-            button.setChecked(key == mode)
-            button.setEnabled(not self.window._demo)
+        text = f"{PROFILES.get(mode, mode)}  ·  {state}"
+        if text != self._state_text:
+            self._state_text = text
+            self.state_pill.setText(text)
 
     def show_window(self):
         self.window.showNormal()
@@ -257,61 +275,32 @@ class Workspace(QWidget):
             self.show_window()
 
     def help(self):
-        QMessageBox.information(self, "Pomoc", "Trening korzysta z prawdziwej kamery. "
+        QMessageBox.information(self, "Pomoc", "Podgląd korzysta z prawdziwej kamery. "
                                 "Demo nie wykonuje akcji. Do sterowania inną aplikacją "
                                 "przełącz fokus na jej okno po wznowieniu akcji.")
 
     def navigate(self, index):
+        if index != 3:
+            self.calibration.deactivate()
         self.pages.setCurrentIndex(index)
         for i, button in enumerate(self.nav):
             button.setChecked(i == index)
-        if index == 0:
-            self.refresh_dashboard()
-        if index in (0, 2):
+        if index == 1:
             self.refresh_history()
 
-    def prepare(self):
-        if self.window._worker is not None:
-            self.navigate(1)
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Przygotowanie sesji")
-        form = QFormLayout(dialog)
-        profile = QComboBox(dialog)
-        source = self.window._mode_combo
-        for index in range(source.count()):
-            profile.addItem(source.itemText(index))
-        profile.setCurrentIndex(source.currentIndex())
-        camera = QSpinBox(dialog)
-        camera.setRange(self.window._camera_index.minimum(), self.window._camera_index.maximum())
-        camera.setValue(self.window._camera_index.value())
-        form.addRow("Profil", profile)
-        form.addRow("Numer kamery", camera)
-        form.addRow(label("Otwórz podgląd i sprawdź, czy widać całą dłoń. Ocena jakości "
-                          "jest przybliżona. Akcje pozostaną wstrzymane do ręcznego wznowienia."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
-                                   QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Otwórz podgląd")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Wróć")
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            source.setCurrentIndex(profile.currentIndex())
-            self.window._camera_index.setValue(camera.value())
-            self.navigate(1)
-            self.window._start_analysis()
-
-
     def _build_camera_settings(self):
-        page, layout = card()
-        layout.addWidget(label("Kamera i wydajność", "title"))
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.window._camera_settings_group)
         note = label("")
         save = QPushButton("Zapisz ustawienia kamery")
         save.setProperty("primary", True)
         save.clicked.connect(lambda: self._save_camera_settings(note))
-        layout.addWidget(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
         layout.addWidget(note)
         layout.addStretch()
         return scroll(page)
@@ -331,20 +320,33 @@ class Workspace(QWidget):
 
     def _build_screenshot_settings(self):
         page = QWidget()
-        layout = QFormLayout(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._screen_settings = QSettings("GestureAssistant", "GestureAssistant")
         default = str(Path.home() / "GestureAssistant" / "Screenshots")
+        group = QGroupBox("Lokalizacja")
+        group_layout = QVBoxLayout(group)
+        group_layout.setSpacing(12)
         self._screen_folder = QLineEdit(self._screen_settings.value("screenshots/folder", default, type=str))
-        self._screen_clipboard = QCheckBox("Kopiuj obraz do schowka (Ctrl+V)")
-        self._screen_clipboard.setChecked(self._screen_settings.value("screenshots/clipboard", False, type=bool))
         browse = QPushButton("Wybierz folder…")
         browse.clicked.connect(self._choose_screenshot_folder)
+        path_row = QHBoxLayout()
+        path_row.addWidget(self._screen_folder, 1)
+        path_row.addWidget(browse)
+        group_layout.addWidget(label("Folder zapisu PNG", "caption"))
+        group_layout.addLayout(path_row)
+        self._screen_clipboard = Toggle("Kopiuj obraz do schowka (Ctrl+V)")
+        self._screen_clipboard.setChecked(self._screen_settings.value("screenshots/clipboard", False, type=bool))
+        group_layout.addWidget(self._screen_clipboard)
+        layout.addWidget(group)
         save = QPushButton("Zapisz ustawienia zrzutów")
+        save.setProperty("primary", True)
         save.clicked.connect(self._save_screenshot_settings)
-        layout.addRow("Folder zapisu PNG", self._screen_folder)
-        layout.addRow(browse)
-        layout.addRow(self._screen_clipboard)
-        layout.addRow(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addStretch()
         folder = Path(self._screen_folder.text().strip()).expanduser()
         if not folder.is_absolute():
             folder = Path(default)
@@ -352,7 +354,7 @@ class Workspace(QWidget):
         self.window.screenshot_backend.configure_screenshot(
             folder, self._screen_clipboard.isChecked(), self.window.winId()
         )
-        return page
+        return scroll(page)
 
     def _choose_screenshot_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Folder zapisu zrzutów", self._screen_folder.text())
@@ -376,8 +378,9 @@ class Workspace(QWidget):
         )
 
     def _build_confirmation_settings(self):
-        page, layout = card()
-        layout.addWidget(label("Potwierdzenie akcji i bezpieczeństwo", "title"))
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(label("Dopuszczenie akcji wrażliwej nie zastępuje przypisania gestu "
                                "ani jednorazowego potwierdzenia dwoma kciukami."))
         layout.addWidget(self.window._safety_settings_group)
@@ -385,7 +388,10 @@ class Workspace(QWidget):
         save = QPushButton("Zapisz ustawienia bezpieczeństwa")
         save.setProperty("primary", True)
         save.clicked.connect(self._save_confirmation_settings)
-        layout.addWidget(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
         layout.addWidget(self._confirmation_notice)
         layout.addStretch()
         return scroll(page)
@@ -413,7 +419,7 @@ class Workspace(QWidget):
             QMessageBox.information(self, "Demo", "Najpierw zakończ bieżącą sesję.")
             return
         self.window._demo = True
-        self.navigate(1)
+        self.navigate(0)
         self.window._start_analysis()
         if self.window._worker is None:
             self.window._demo = False
@@ -427,7 +433,8 @@ class Workspace(QWidget):
         self.rows.clear()
         for stamp, outcome in self.visible_records:
             date = datetime.fromtimestamp(stamp).strftime("%H:%M:%S")
-            self.rows.addItem(f"{date}  ·  {self.category(outcome)[1]}  ·  {action_name(outcome.action_id, grouped=True)}")
+            self.rows.addItem(f"{date}  ·  {self.category(outcome)[1]}  ·  "
+                              f"{action_name(outcome.action_id, grouped=True)}")
         executed = [action_name(outcome.action_id) for _, outcome in reversed(records) if outcome.executed]
         self.recent.setText("\n".join(executed[:4]) or "Brak wykonanych akcji w tej sesji.")
         self.export_button.setEnabled(bool(self.visible_records))
@@ -471,4 +478,3 @@ class Workspace(QWidget):
                                 QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             self.window._runtime.clear_history()
             self.refresh_history()
-

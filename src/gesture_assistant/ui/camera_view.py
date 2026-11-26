@@ -2,8 +2,12 @@ import math
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtCore import (
+    QPoint, QRect, Qt, QRectF,
+)
+from PySide6.QtGui import (
+    QColor, QImage, QPainter, QPen, QPainterPath,
+)
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from src.gesture_assistant.ui import tokens
@@ -66,6 +70,9 @@ class CameraView(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 13, 13)
+        painter.setClipPath(clip)
         painter.fillRect(self.rect(), QColor(tokens.BACKGROUND))
 
         if self._image is None:

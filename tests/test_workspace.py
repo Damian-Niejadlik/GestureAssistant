@@ -9,7 +9,7 @@ def test_workspace_navigation_and_empty_history(qapp, tmp_path):
             button.click()
             assert workspace.pages.currentIndex() == index
             assert button.isChecked()
-        workspace.navigate(2)
+        workspace.navigate(1)
         assert workspace.rows.count() == 0
         assert not workspace.export_button.isEnabled()
     finally:
@@ -25,4 +25,3 @@ def test_error_preserves_camera_failure_message(qapp, tmp_path):
         assert "Nie można otworzyć" in window._error_label.text()
     finally:
         window.close()
-

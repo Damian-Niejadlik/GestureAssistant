@@ -5,22 +5,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QSpinBox,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
+    QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget,
+    QVBoxLayout, QWidget, QFrame,
 )
 
 from src.gesture_assistant.config.schema import validate_config
@@ -40,6 +27,7 @@ from src.gesture_assistant.integrations.teams import DEFAULT_SHORTCUTS as TEAMS_
 from src.gesture_assistant.ui.camera_view import CameraView
 from src.gesture_assistant.ui.display_names import GESTURES, PROFILES, action_name, gesture_name
 from src.gesture_assistant.ui.theme import get_stylesheet
+from src.gesture_assistant.ui.widgets import ComboBox, ExpiringLabel, Toggle
 from src.gesture_assistant.ui.workspace import Workspace
 from src.gesture_assistant.vision.camera_worker import CameraWorker
 from src.gesture_assistant.vision.hand_provider import MediaPipeHandProvider
@@ -180,7 +168,7 @@ class MainWindow(QMainWindow):
         self._live_toggle_button = QPushButton("Tryb: Symulacja" if is_dry else "Tryb: Sterowanie")
         self._live_toggle_button.clicked.connect(self._toggle_execution_mode)
 
-        self._mode_combo = QComboBox()
+        self._mode_combo = ComboBox()
         for mode in MODES:
             self._mode_combo.addItem(PROFILES[mode], mode)
         self._mode_combo.setCurrentIndex(self._mode_combo.findData(self._config["mode"]))
@@ -196,7 +184,7 @@ class MainWindow(QMainWindow):
         self._diagnostic_label.setVisible(self._config["feedback"]["enabled"])
         self._motion_text = "NONE"
         self._motion_until = 0.0
-        self._error_label = QLabel(self._config_message)
+        self._error_label = ExpiringLabel(self._config_message)
         self._error_label.setWordWrap(True)
         self._error_label.setProperty("role", "error")
         self._action_label = QLabel("Włącz sterowanie gestami")
@@ -221,7 +209,7 @@ class MainWindow(QMainWindow):
         self._rotate_button.toggled.connect(self._change_camera_orientation)
         self.setCentralWidget(self._workspace)
 
-        self._start_button.clicked.connect(self._start_analysis)
+        self._start_button.clicked.connect(self._toggle_camera)
         self._stop_button.clicked.connect(self._stop_analysis)
 
         self._timer = QTimer(self)
@@ -235,79 +223,86 @@ class MainWindow(QMainWindow):
 
     def _build_preview_tab(self) -> None:
         tab = QWidget()
-        controls = QFormLayout()
-        controls.addRow("Numer kamery", self._camera_index)
-        controls.addRow("Profil", self._mode_combo)
-        control_buttons = QVBoxLayout()
-        self._start_button.setProperty("primary", True)
-        for button in (self._start_button, self._pause_button, self._stop_button,
-                       self._live_toggle_button):
-            control_buttons.addWidget(button)
-        controls.addRow(control_buttons)
-
-        diag_group = QGroupBox("Stan rozpoznawania")
-        diag_layout = QVBoxLayout()
-        self._control_status = QLabel("Kamera nieaktywna")
-        self._control_status.setProperty("role", "status")
-        self._control_status.setWordWrap(True)
-        self._hold_status = QLabel("Przytrzymanie: —")
-        self._hold_status.setProperty("role", "secondary")
         for item in (self._context_label, self._effective_action_label, self._action_label):
             item.setTextFormat(Qt.TextFormat.PlainText)
-        diag_layout.addWidget(self._control_status)
-        diag_layout.addWidget(self._status_label)
-        diag_layout.addWidget(self._diagnostic_label)
-        diag_layout.addWidget(self._context_label)
-        diag_layout.addWidget(self._effective_action_label)
-        diag_layout.addWidget(self._hold_status)
-        diag_layout.addWidget(self._action_label)
-        diag_layout.addWidget(self._error_label)
-        diag_group.setLayout(diag_layout)
-
-        layout = QHBoxLayout()
-        self._error_label.setTextFormat(Qt.TextFormat.PlainText)
-        self._error_label.setProperty("role", "error")
         for item in (self._diagnostic_label, self._context_label, self._effective_action_label,
                      self._action_label, self._error_label):
             item.setWordWrap(True)
-        self._error_label.setMinimumHeight(36)
+        self._error_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._error_label.setProperty("role", "error")
         self._status_label.setProperty("role", "status")
         self._status_label.setWordWrap(True)
-        layout.setSpacing(16)
-        stage = QVBoxLayout()
-        heading = QLabel("Podgląd kamery")
-        heading.setProperty("role", "title")
-        camera_header = QHBoxLayout()
-        camera_header.addWidget(heading)
-        camera_header.addStretch()
+        self._status_label.setMargin(8)
+        self._control_status = QLabel("Kamera nieaktywna")
+        self._control_status.setProperty("role", "status")
+        self._control_status.setWordWrap(True)
+        self._control_status.setMargin(8)
+        self._hold_status = QLabel("Przytrzymanie: —")
+        self._hold_status.setProperty("role", "secondary")
 
         self._mirror_button = QPushButton("Lustro")
         self._mirror_button.setCheckable(True)
         self._mirror_button.setToolTip("Odbij obraz kamery w poziomie")
-
         self._rotate_button = QPushButton("Obrót 180°")
         self._rotate_button.setCheckable(True)
         self._rotate_button.setToolTip("Odwróć obraz kamery do góry nogami")
+        self._start_button.setText("Włącz kamerę")
+        self._start_button.setProperty("primary", True)
+        self._stop_button.hide()
 
-        camera_header.addWidget(self._mirror_button)
-        camera_header.addWidget(self._rotate_button)
-        stage.addLayout(camera_header)
-        stage.addWidget(self._camera_view, 1)
-        layout.addLayout(stage, 1)
+        profile_label = QLabel("Profil")
+        profile_label.setProperty("role", "secondary")
+        self._mode_combo.setMinimumWidth(240)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(profile_label)
+        top.addWidget(self._mode_combo)
+        top.addStretch()
+        top.addWidget(self._mirror_button)
+        top.addWidget(self._rotate_button)
+
+        viewport = QFrame()
+        viewport.setProperty("role", "viewport")
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(1, 1, 1, 1)
+        viewport_layout.addWidget(self._camera_view)
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        for button in (self._start_button, self._pause_button, self._live_toggle_button):
+            controls.addWidget(button, 1)
+        stage = QVBoxLayout()
+        stage.setSpacing(14)
+        stage.addLayout(top)
+        stage.addWidget(viewport, 1)
+        stage.addLayout(controls)
+
+        diag_group = QGroupBox("Stan rozpoznawania")
+        diag_layout = QVBoxLayout()
+        diag_layout.setSpacing(6)
+        for widget in (self._control_status, self._status_label, self._diagnostic_label,
+                       self._context_label, self._effective_action_label, self._hold_status,
+                       self._action_label, self._error_label):
+            diag_layout.addWidget(widget)
+        diag_group.setLayout(diag_layout)
+
         inspector = QWidget()
         inspector.setObjectName("TrainingInspector")
         side = QVBoxLayout(inspector)
-        side.addLayout(controls)
+        side.setContentsMargins(0, 0, 10, 0)
         side.addWidget(diag_group)
         side.addStretch()
         inspector_scroll = QScrollArea()
         inspector_scroll.setWidgetResizable(True)
-        inspector_scroll.setFixedWidth(352)
-        inspector_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inspector_scroll.setFixedWidth(420)
         inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inspector_scroll.setWidget(inspector)
+
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(28)
+        layout.addLayout(stage, 1)
         layout.addWidget(inspector_scroll)
-        tab.setLayout(layout)
         self._tabs.addTab(tab, "Podgląd i diagnostyka")
 
     def _build_bindings_tab(self) -> None:
@@ -316,7 +311,7 @@ class MainWindow(QMainWindow):
 
         top_bar = QHBoxLayout()
         top_bar.addWidget(QLabel("<b>Wybierz profil do edycji:</b>"))
-        self._profile_selector = QComboBox()
+        self._profile_selector = ComboBox()
         self._profile_selector.addItems(
             [
                 "Globalne (wszystkie aplikacje)",
@@ -378,7 +373,7 @@ class MainWindow(QMainWindow):
         camera_form = QFormLayout(camera_group)
         self._camera_fields = {}
         for key, title, low, high in (
-            ("index", "Numer kamery", self._camera_index.minimum(), self._camera_index.maximum()),
+            ("index", "Kamera", self._camera_index.minimum(), self._camera_index.maximum()),
             ("fps_limit", "Docelowa liczba klatek na sekundę", 5, 60),
             ("width", "Szerokość obrazu", 320, 3840),
             ("height", "Wysokość obrazu", 240, 2160),
@@ -445,15 +440,15 @@ class MainWindow(QMainWindow):
 
         safety_group = QGroupBox("Polityka bezpieczeństwa i wykonanie")
         safety_vbox = QVBoxLayout()
-        self._safety_enabled_check = QCheckBox("Włącz wykonywanie akcji (safety.enabled)")
+        self._safety_enabled_check = Toggle("Włącz wykonywanie akcji (safety.enabled)")
         self._safety_enabled_check.setChecked(self._config["safety"]["enabled"])
         safety_vbox.addWidget(self._safety_enabled_check)
 
-        self._dry_run_check = QCheckBox("Symulacja — rozpoznawaj gesty bez wykonywania akcji")
+        self._dry_run_check = Toggle("Symulacja — rozpoznawaj gesty bez wykonywania akcji")
         self._dry_run_check.setChecked(self._config["execution"]["dry_run"])
         safety_vbox.addWidget(self._dry_run_check)
 
-        self._sleep_check = QCheckBox("Zezwól na uśpienie komputera (safety.sleep_computer)")
+        self._sleep_check = Toggle("Zezwól na uśpienie komputera (safety.sleep_computer)")
         self._sleep_check.setChecked(self._config["safety"]["sleep_computer"])
         safety_vbox.addWidget(self._sleep_check)
         confirmation_hint = QLabel(
@@ -466,7 +461,7 @@ class MainWindow(QMainWindow):
         for action_id, spec in sorted(ACTION_CATALOG.items()):
             if not spec.destructive or not spec.implemented:
                 continue
-            checkbox = QCheckBox(action_name(action_id, grouped=True))
+            checkbox = Toggle(action_name(action_id, grouped=True))
             checkbox.setChecked(action_id in self._config["safety"]["confirmed_destructive"])
             checkbox.setToolTip("Dopuść tylko z osobnym potwierdzeniem przy każdym wykonaniu")
             safety_vbox.addWidget(checkbox)
@@ -579,16 +574,22 @@ class MainWindow(QMainWindow):
 
         for sig_id, _ in SIGNALS_CATALOG:
             title, description = GESTURES[sig_id]
-            box = QGroupBox(title)
+            box = QFrame()
+            box.setProperty("role", "binding")
             box_layout = QVBoxLayout()
+            box_layout.setContentsMargins(20, 18, 20, 18)
+            box_layout.setSpacing(10)
+            name_label = QLabel(title)
+            name_label.setProperty("role", "h3")
+            box_layout.addWidget(name_label)
             hint = QLabel(description)
             hint.setWordWrap(True)
             hint.setProperty("role", "secondary")
             box_layout.addWidget(hint)
             row1 = QHBoxLayout()
 
-            row1.addWidget(QLabel("Przypisana akcja:"))
-            combo = QComboBox()
+            row1.setSpacing(16)
+            combo = ComboBox()
             if is_global:
                 combo.addItem("(Dziedzicz z aktywnego profilu)", "inherit")
             combo.addItem("(Brak akcji — blokuj)", "none")
@@ -617,7 +618,7 @@ class MainWindow(QMainWindow):
             combo.setCurrentIndex(combo_idx)
             row1.addWidget(combo, 1)
 
-            allowed_check = QCheckBox("Zezwól na tę akcję")
+            allowed_check = Toggle("Zezwól na tę akcję")
             allowed_check.setChecked(
                 selected_action in allowed_set if selected_action != "none" else False
             )
@@ -805,7 +806,7 @@ class MainWindow(QMainWindow):
         self._config["execution"]["dry_run"] = True
         self._sync_execution_controls()
         self._pause_button.setText("Włącz sterowanie gestami")
-        self._workspace.navigate(1)
+        self._workspace.navigate(0)
         self._error_label.setText(
             "Włączono symulację. Aplikacja nie wykona żadnej akcji. "
             "Kliknij „Włącz sterowanie gestami”, potem pokaż gest."
@@ -921,7 +922,7 @@ class MainWindow(QMainWindow):
         try:
             provider = MediaPipeHandProvider(default_model_path())
         except (OSError, ValueError) as exc:
-            self._error_label.setText(str(exc))
+            self._error_label.set_timed(str(exc), 10000)
             self._status_label.setText("Nie można uruchomić detekcji dłoni.")
             return
         self._failed = False
@@ -968,7 +969,7 @@ class MainWindow(QMainWindow):
             self._start_button.setEnabled(True)
             self._stop_button.setEnabled(False)
             self._camera_index.setEnabled(True)
-            self._error_label.setText(str(exc))
+            self._error_label.set_timed(str(exc), 10000)
 
     def _toggle_actions_pause(self) -> None:
         if self._demo:
@@ -1016,6 +1017,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_actions(self) -> None:
         self._workspace.refresh_dashboard()
+        self._sync_camera_button()
         running = self._worker is not None and self._runtime.is_running
         paused = self._runtime.safety.paused
         simulation = self._runtime.executor.dry_run
@@ -1031,10 +1033,6 @@ class MainWindow(QMainWindow):
             state = "Sterowanie gestami włączone" if active else "Sterowanie gestami wyłączone"
             button = "Wyłącz sterowanie gestami" if active else "Włącz sterowanie gestami"
 
-        self._workspace.source.setText(
-            "Źródło: demo na żywo" if self._demo else
-            "Źródło: sesja kamery" if self._worker is not None else "Źródło: kamera nieaktywna"
-        )
         self._pause_button.setEnabled(running and not self._demo)
         self._pause_button.setText(button)
         if self._pause_button.property("controlActive") != active:
@@ -1060,7 +1058,7 @@ class MainWindow(QMainWindow):
         self._action_label.setText(
             "Ostatni wynik: —" if outcome is None else
             f"Ostatni wynik: {action_name(outcome.action_id)}\n"
-            f"{format_reason_pl(outcome.reason, outcome.action_id)}"
+            f"{self._timed_reason('last', format_reason_pl(outcome.reason, outcome.action_id), 10 if outcome.reason.startswith('handler_error') else 5)}"
         )
         diag = self._runtime.diagnostics() if running and not self._demo else None
         if diag is None:
@@ -1078,7 +1076,7 @@ class MainWindow(QMainWindow):
             if pending:
                 status = f"Oczekuje na potwierdzenie: {action_name(pending[0])}"
             self._effective_action_label.setText(
-                f"Przypisana akcja: {action_name(action)}\n{status}"
+                f"Przypisana akcja: {action_name(action)}\n{self._timed_reason('effective', status, 5)}"
             )
             required = diag.get("required_hold_ms", 700)
             stable = min(max(0, diag.get("stable_ms", 0)), required)
@@ -1087,6 +1085,34 @@ class MainWindow(QMainWindow):
 
         if self._closing and self._worker is None and not self._runtime.is_running:
             self.close()
+
+    def _timed_reason(self, key, text, seconds):
+        state = self.__dict__.setdefault("_timed_state", {})
+        now = time.monotonic()
+        previous = state.get(key)
+        if previous is None or previous[0] != text:
+            previous = (text, now)
+            state[key] = previous
+        return text if now - previous[1] < seconds else ""
+
+    def _toggle_camera(self) -> None:
+        if self._worker is not None:
+            self._stop_analysis()
+        else:
+            self._start_analysis()
+
+    def _sync_camera_button(self) -> None:
+        running = self._worker is not None
+        stopping = running and not self._stop_button.isEnabled()
+        text = "Zatrzymywanie…" if stopping else "Wyłącz kamerę" if running else "Włącz kamerę"
+        if self._start_button.text() != text:
+            self._start_button.setText(text)
+        self._start_button.setEnabled(not stopping)
+        primary = not running
+        if self._start_button.property("primary") != primary:
+            self._start_button.setProperty("primary", primary)
+            self._start_button.style().unpolish(self._start_button)
+            self._start_button.style().polish(self._start_button)
 
     def _stop_analysis(self) -> None:
         self._runtime.stop()
@@ -1154,7 +1180,7 @@ class MainWindow(QMainWindow):
         self._pause_button.setText("Włącz sterowanie gestami")
         self._failed = True
         self._status_label.setText("Błąd kamery lub detekcji dłoni.")
-        self._error_label.setText(message)
+        self._error_label.set_timed(message, 10000)
         if self._worker is not None:
             self._worker.stop()
 
