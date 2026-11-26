@@ -12,6 +12,8 @@ dependencies = [
     "opencv-python",
     "mediapipe",
     "numpy",
+    "PyGetWindow; sys_platform == 'win32'",
+    "Pillow",
 ]
 
 [project.optional-dependencies]
@@ -34,3 +36,7 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.setuptools.package-data]
+"src.gesture_assistant.config" = ["default_config.json"]
+

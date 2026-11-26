@@ -1,1 +1,2 @@
 """Przyszła analiza techniki ćwiczeń."""
+

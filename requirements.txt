@@ -1,6 +1,1 @@
-PySide6
-opencv-python
-mediapipe
-numpy
-pytest
-ruff
+.

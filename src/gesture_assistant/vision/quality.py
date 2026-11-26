@@ -32,3 +32,4 @@ def evaluate_quality(frame: PoseFrame) -> tuple[QualityStatus, str | None]:
         return QualityStatus.OUT_OF_FRAME, "Osoba jest częściowo poza kadrze."
 
     return QualityStatus.VALID, None
+

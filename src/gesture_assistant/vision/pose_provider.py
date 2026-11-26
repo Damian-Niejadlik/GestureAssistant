@@ -112,3 +112,4 @@ class MediaPipePoseProvider:
             )
             for landmark in raw_landmarks[0]
         ]
+

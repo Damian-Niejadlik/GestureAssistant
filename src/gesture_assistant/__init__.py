@@ -1,3 +1,4 @@
-"""GestureAssistant — lokalna analiza widocznych cech techniki ćwiczeń."""
+"""GestureAssistant — lokalna analiza widocznych cech gestów dłoni."""
 
 __version__ = "0.1.0"
+

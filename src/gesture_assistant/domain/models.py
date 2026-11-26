@@ -28,3 +28,4 @@ class PoseResult:
     frame: PoseFrame
     quality: QualityStatus
     message: str | None = None
+

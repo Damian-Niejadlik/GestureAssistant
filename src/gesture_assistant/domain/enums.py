@@ -31,3 +31,4 @@ class SessionState(Enum):
     PAUSED = auto()
     FINISHED = auto()
     ERROR = auto()
+

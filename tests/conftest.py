@@ -1,23 +1,40 @@
 import pytest
-from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
 
 
 @pytest.fixture(scope="session")
 def qapp():
-    application = QCoreApplication.instance()
+    from PySide6.QtWidgets import QApplication
 
-    if application is None:
-        application = QCoreApplication([])
-
+    application = QApplication.instance() or QApplication([])
     yield application
 
 
 @pytest.fixture
 def wait_for_signal(qapp):
-    def _wait(signal, timeout_ms: int = 5000) -> None:
-        loop = QEventLoop()
-        signal.connect(loop.quit)
-        QTimer.singleShot(timeout_ms, loop.quit)
-        loop.exec()
+    from PySide6.QtCore import QEventLoop, QTimer
 
-    return _wait
+    def wait(signal, timeout_ms=5000, start=None):
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setSingleShot(True)
+        received = []
+
+        def on_signal(*args):
+            received.append(args)
+            loop.quit()
+
+        signal.connect(on_signal)
+        timer.timeout.connect(loop.quit)
+        timer.start(timeout_ms)
+        try:
+            if start is not None:
+                start()
+            if not received:
+                loop.exec()
+            assert received, "Nie otrzymano sygnału przed limitem czasu."
+        finally:
+            timer.stop()
+            signal.disconnect(on_signal)
+
+    return wait
+

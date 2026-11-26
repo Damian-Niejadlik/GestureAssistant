@@ -1,1 +1,2 @@
 """Narzędzia pomocnicze GestureAssistant."""
+

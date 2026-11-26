@@ -36,3 +36,4 @@ class PoseEngine:
         close = getattr(self._provider, "close", None)
         if callable(close):
             close()
+

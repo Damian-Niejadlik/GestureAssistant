@@ -1,9 +1,12 @@
+import math
+
 import cv2
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from src.gesture_assistant.ui import tokens
 from src.gesture_assistant.ui.theme import NO_PREVIEW_TEXT
 from src.gesture_assistant.vision.hand_provider import Hand, HandPoint
 
@@ -37,7 +40,9 @@ class CameraView(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(640, 360)
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setAccessibleName("Podgląd kamery")
         self._image: QImage | None = None
         self._hands: tuple[Hand, ...] = ()
 
@@ -61,20 +66,27 @@ class CameraView(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#101418"))
+        painter.fillRect(self.rect(), QColor(tokens.BACKGROUND))
 
         if self._image is None:
-            painter.setPen(QPen(QColor("#8a939c")))
+            painter.setPen(QPen(QColor(tokens.SECONDARY)))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, NO_PREVIEW_TEXT)
             return
 
         target = self._scaled_target_rect(self._image.size())
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(target, self._image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         painter.save()
         painter.setClipRect(target)
         for hand in self._hands:
-            self._draw_skeleton(painter, target, hand)
+            if len(hand.landmarks) == 21 and all(
+                math.isfinite(value)
+                for point in hand.landmarks
+                for value in (point.x, point.y, point.z)
+            ):
+                self._draw_skeleton(painter, target, hand)
         painter.restore()
 
     def _scaled_target_rect(self, image_size) -> QRect:
@@ -94,7 +106,7 @@ class CameraView(QWidget):
     def _draw_skeleton(self, painter: QPainter, target: QRect, hand: Hand) -> None:
         landmarks = hand.landmarks
 
-        painter.setPen(QPen(QColor("#4c8dff"), 3))
+        painter.setPen(QPen(QColor(tokens.ACCENT), 3))
 
         for first_index, second_index in HAND_CONNECTIONS:
             if first_index >= len(landmarks) or second_index >= len(landmarks):
@@ -104,14 +116,15 @@ class CameraView(QWidget):
             second = self._map_landmark(landmarks[second_index], target)
             painter.drawLine(first, second)
 
-        painter.setPen(QPen(QColor("#ff6b6b"), 1))
-        painter.setBrush(QColor("#ff6b6b"))
+        painter.setPen(QPen(QColor(tokens.TEXT), 1))
+        painter.setBrush(QColor(tokens.TEXT))
 
         for landmark in landmarks:
             point = self._map_landmark(landmark, target)
             painter.drawEllipse(point, 3, 3)
 
     def _map_landmark(self, landmark: HandPoint, target: QRect) -> QPoint:
-        x = target.x() + int(landmark.x * target.width())
-        y = target.y() + int(landmark.y * target.height())
+        x = target.x() + int(max(-1.0, min(2.0, landmark.x)) * target.width())
+        y = target.y() + int(max(-1.0, min(2.0, landmark.y)) * target.height())
         return QPoint(x, y)
+

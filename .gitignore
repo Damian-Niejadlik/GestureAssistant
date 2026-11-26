@@ -9,3 +9,11 @@ dist/
 *.sqlite
 models/
 logs/
+.idea/
+config.json
+backup*/
+*.egg-info/
+*.patch
+*.part
+
+/dist-onefile/

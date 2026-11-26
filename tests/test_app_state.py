@@ -37,3 +37,4 @@ def test_status_and_error_signals() -> None:
     assert errors == ["Błąd kamery"]
     assert state.status_message == "Śledzenie"
     assert state.error_message == "Błąd kamery"
+

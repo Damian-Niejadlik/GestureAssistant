@@ -108,3 +108,4 @@ class MediaPipeHandProvider:
             if self._landmarker is not None:
                 self._landmarker.close()
                 self._landmarker = None
+

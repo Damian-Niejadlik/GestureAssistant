@@ -90,3 +90,4 @@ def test_quality_out_of_frame() -> None:
     quality, _ = evaluate_quality(frame)
 
     assert quality == QualityStatus.OUT_OF_FRAME
+

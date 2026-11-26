@@ -1,1 +1,2 @@
 """Interfejs graficzny GestureAssistant."""
+

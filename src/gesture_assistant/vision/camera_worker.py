@@ -5,6 +5,7 @@ import threading
 import cv2
 from PySide6.QtCore import QThread, Signal
 
+from src.gesture_assistant.core.analysis_pipeline import AnalysisPipeline
 from src.gesture_assistant.utils.time_utils import monotonic_ms
 from src.gesture_assistant.vision.hand_provider import HandProvider
 
@@ -16,6 +17,8 @@ class CameraWorker(QThread):
 
     frame_ready = Signal(object, object)
     result_ready = Signal(object)
+    analysis_ready = Signal(object)
+    event_ready = Signal(object)
     error = Signal(str)
     stopped = Signal()
 
@@ -25,6 +28,10 @@ class CameraWorker(QThread):
         provider: HandProvider,
         capture_factory=cv2.VideoCapture,
         parent=None,
+        runtime=None,
+        camera_settings=None,
+        orientation=(False, False),
+        samples=None,
     ) -> None:
         super().__init__(parent)
 
@@ -39,6 +46,28 @@ class CameraWorker(QThread):
         self._latest_frame = queue.Queue(maxsize=1)
         self._preview_lock = threading.Lock()
         self._preview = None
+        self._analysis = None
+        self._pipeline = AnalysisPipeline()
+        self._runtime = runtime
+        self._orientation = orientation
+        self._pipeline.samples = samples or {}
+        if runtime is not None:
+            self._pipeline.active_signals = getattr(runtime, "active_gesture_signals", lambda: set())
+        self._camera_settings = camera_settings
+        self._applied_orientation = orientation
+        self._orientation_revision = 0
+
+    def set_orientation(self, mirror: bool, rotate: bool) -> None:
+        if self._runtime is not None:
+            self._runtime.pause()
+            self._runtime.cancel_pending()
+
+        orientation = (mirror, rotate)
+        with self._preview_lock:
+            self._orientation = orientation
+            self._orientation_revision += 1
+            self._preview = None
+            self._analysis = None
 
     def run(self) -> None:
         capture_thread = threading.Thread(
@@ -50,14 +79,20 @@ class CameraWorker(QThread):
         try:
             capture_thread.start()
 
+            last_analysis_start = None
             while not self._stop_event.is_set():
+                if self._camera_settings is not None and last_analysis_start is not None:
+                    period = 1000 / self._camera_settings["fps_limit"]
+                    delay = max(0, period - (monotonic_ms() - last_analysis_start)) / 1000
+                    if self._stop_event.wait(delay):
+                        break
                 try:
                     frame, timestamp_ms = self._latest_frame.get(timeout=0.1)
                 except queue.Empty:
                     if self._capture_finished.is_set():
-                        # Producent już nie doda kolejnych klatek.
-                        # Sprawdzamy kolejkę ponownie, aby nie pominąć
-                        # ostatniej klatki dodanej tuż przed końcem odczytu.
+
+
+
                         try:
                             frame, timestamp_ms = self._latest_frame.get_nowait()
                         except queue.Empty:
@@ -65,17 +100,45 @@ class CameraWorker(QThread):
                     else:
                         continue
 
+                last_analysis_start = monotonic_ms()
                 try:
+                    with self._preview_lock:
+                        orientation = self._orientation
+                        orientation_revision = self._orientation_revision
+
+                    if orientation != self._applied_orientation:
+                        self._pipeline.smoother.reset()
+                        self._pipeline.motions.classifier.reset()
+                        self._pipeline.gestures.debouncer.tracking_discontinuity()
+                        self._pipeline.samples = {}
+                        self._applied_orientation = orientation
+
+                    mirror, rotate = orientation
+                    if rotate:
+                        frame = cv2.flip(frame, -1)
+                    if mirror:
+                        frame = cv2.flip(frame, 1)
                     result = self._provider.process(frame, timestamp_ms)
+                    analysis = self._pipeline.process(result, frame.shape[1], frame.shape[0])
+
                 except Exception as exc:
                     logger.exception("Błąd podczas analizy klatki.")
                     self.error.emit(f"Błąd analizy klatki: {exc}")
                     break
 
                 with self._preview_lock:
+                    if (orientation_revision != self._orientation_revision
+                            or self._stop_event.is_set()):
+                        continue
+                    if self._runtime is not None:
+                        self._runtime.observe(analysis)
                     self._preview = (frame, result)
+                    self._analysis = analysis
                 self.frame_ready.emit(frame, timestamp_ms)
                 self.result_ready.emit(result)
+                self.analysis_ready.emit(analysis)
+                if analysis.gesture_event is not None or analysis.motion_event is not None:
+                    self.event_ready.emit(analysis)
 
         except Exception as exc:
             logger.exception("Błąd uruchomienia lub pracy workera.")
@@ -83,10 +146,12 @@ class CameraWorker(QThread):
 
         finally:
             self._stop_event.set()
+            if self._runtime is not None:
+                self._runtime.pause()
 
             if capture_thread.ident is not None:
-                # Nie zgłaszamy zakończenia, dopóki wątek odczytu
-                # faktycznie nie zwolni źródła i nie zakończy pracy.
+
+
                 capture_thread.join()
 
             try:
@@ -99,9 +164,18 @@ class CameraWorker(QThread):
             finally:
                 self.stopped.emit()
 
+    def apply_config(self, config: dict) -> None:
+        """Bezpieczne zastosowanie nowej konfiguracji do pipeline analizy."""
+        if "camera" in config:
+            self._camera_settings = config["camera"]
+        if hasattr(self._pipeline, "apply_config"):
+            self._pipeline.apply_config(config)
+
     def stop(self) -> None:
         """Zleca zatrzymanie bez blokowania głównego wątku GUI."""
         self._stop_event.set()
+        if self._runtime is not None:
+            self._runtime.pause()
 
     def _capture_loop(self) -> None:
         capture = None
@@ -117,6 +191,14 @@ class CameraWorker(QThread):
                 self.error.emit(message)
                 return
 
+            if self._camera_settings is not None:
+                for prop, key in (
+                    (cv2.CAP_PROP_FRAME_WIDTH, "width"),
+                    (cv2.CAP_PROP_FRAME_HEIGHT, "height"),
+                    (cv2.CAP_PROP_FPS, "fps_limit"),
+                ):
+                    if not capture.set(prop, self._camera_settings[key]):
+                        logger.warning("Kamera nie przyjęła ustawienia %s", key)
             while not self._stop_event.is_set():
                 opened, frame = capture.read()
 
@@ -129,7 +211,7 @@ class CameraWorker(QThread):
                     break
 
                 if frame is None:
-                    self.error.emit("Kamera zwróciło pustą klatkę.")
+                    self.error.emit("Kamera zwróciła pustą klatkę.")
                     break
 
                 timestamp_ms = max(
@@ -162,17 +244,17 @@ class CameraWorker(QThread):
             self._latest_frame.put_nowait(item)
             return
         except queue.Full:
-            # Pełna kolejka oznacza, że można odrzucić starszą klatkę.
+
             logger.debug("Odrzucanie starszej klatki z bufora.")
 
         try:
             self._latest_frame.get_nowait()
         except queue.Empty:
-            # Konsument mógł już pobrać starszą klatkę.
+
             logger.debug("Starsza klatka została już pobrana.")
 
-        # Tylko ten wątek jest producentem. Po usunięciu elementu
-        # lub pobraniu go przez konsumenta jest miejsce w kolejce.
+
+
         self._latest_frame.put_nowait(item)
 
     def take_latest_preview(self):
@@ -181,3 +263,11 @@ class CameraWorker(QThread):
             preview = self._preview
             self._preview = None
             return preview
+
+    def take_latest_analysis(self):
+        """Latest diagnostics; event consumers must use analysis_ready instead."""
+        with self._preview_lock:
+            analysis = self._analysis
+            self._analysis = None
+            return analysis
+

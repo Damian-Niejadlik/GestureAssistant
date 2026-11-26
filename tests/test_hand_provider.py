@@ -44,3 +44,4 @@ def test_valid_input():
 def test_invalid_timestamp():
     with pytest.raises(ValueError):
         validate_input(np.zeros((24, 32, 3), dtype=np.uint8), -1)
+

@@ -46,3 +46,4 @@ class AppState(QObject):
 
     def clear_error_message(self) -> None:
         self.set_error_message("")
+
