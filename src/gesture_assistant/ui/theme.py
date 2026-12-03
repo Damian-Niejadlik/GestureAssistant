@@ -35,6 +35,7 @@ def get_stylesheet() -> str:
     * {{ outline: 0; }}
     QMainWindow, QWidget#Workspace {{ background: {t.BACKGROUND}; }}
     QWidget#TrainingInspector, QScrollArea {{ background: transparent; border: 0; }}
+    QWidget#ScrollViewport, QWidget#ScrollContent {{ background: transparent; }}
     QLabel, QCheckBox {{ color: {t.TEXT}; background: transparent; }}
     QLabel[role="title"] {{ font-size: 22px; font-weight: 600; }}
     QLabel[role="h3"] {{ font-size: 14px; font-weight: 600; }}

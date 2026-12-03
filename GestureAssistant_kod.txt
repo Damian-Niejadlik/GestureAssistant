@@ -1,6 +1,6 @@
 GESTUREASSISTANT — EKSPORT KODU PROJEKTU
-Data eksportu: 2026-11-26 14:21:36
-Liczba plików: 106
+Data eksportu: 2026-12-03 17:19:11
+Liczba plików: 110
 
 ========== LISTA PLIKÓW ==========
 .gitignore
@@ -11,6 +11,7 @@ Liczba plików: 106
 .idea\modules.xml
 .idea\vcs.xml
 .idea\workspace.xml
+apply_redesign_v5.py
 config.json
 examples\actions_dry_run.json
 main.py
@@ -42,6 +43,7 @@ src\gesture_assistant\domain\__init__.py
 src\gesture_assistant\domain\enums.py
 src\gesture_assistant\domain\models.py
 src\gesture_assistant\gestures\__init__.py
+src\gesture_assistant\gestures\capture.py
 src\gesture_assistant\gestures\classifier.py
 src\gesture_assistant\gestures\definitions.py
 src\gesture_assistant\gestures\motion_classifier.py
@@ -68,6 +70,7 @@ src\gesture_assistant\ui\display_names.py
 src\gesture_assistant\ui\main_window.py
 src\gesture_assistant\ui\theme.py
 src\gesture_assistant\ui\tokens.py
+src\gesture_assistant\ui\widgets.py
 src\gesture_assistant\ui\workspace.py
 src\gesture_assistant\utils\__init__.py
 src\gesture_assistant\utils\time_utils.py
@@ -86,6 +89,7 @@ tests\test_action_executor.py
 tests\test_analysis_pipeline.py
 tests\test_app_state.py
 tests\test_camera_worker.py
+tests\test_capture.py
 tests\test_config_manager.py
 tests\test_context_detector.py
 tests\test_context_reader.py
@@ -204,7 +208,9 @@ backup*/
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="92f130b5-7476-4602-afd3-22a61d5679b9" name="Changes" comment="" />
+    <list default="true" id="92f130b5-7476-4602-afd3-22a61d5679b9" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/GestureAssistant_kod.txt" beforeDir="false" afterPath="$PROJECT_DIR$/GestureAssistant_kod.txt" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -280,10 +286,722 @@ backup*/
 </project>
 ========== KONIEC PLIKU ==========
 
+========== PLIK: apply_redesign_v5.py ==========
+"""Poprawki wersji 5: kamera w ustawieniach, profil nad obrazem, widoczny stan, nowa kalibracja.
+Uruchom w katalogu projektu po apply_redesign_v4.py: python apply_redesign_v5.py"""
+import re
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PACKAGE = ROOT / "src" / "gesture_assistant"
+UI = PACKAGE / "ui"
+TESTS = ROOT / "tests"
+
+PREVIEW = r"""    def _build_preview_tab(self) -> None:
+        tab = QWidget()
+        for item in (self._context_label, self._effective_action_label, self._action_label):
+            item.setTextFormat(Qt.TextFormat.PlainText)
+        for item in (self._diagnostic_label, self._context_label, self._effective_action_label,
+                     self._action_label, self._error_label):
+            item.setWordWrap(True)
+        self._error_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._error_label.setProperty("role", "error")
+        self._status_label.setProperty("role", "status")
+        self._status_label.setWordWrap(True)
+        self._status_label.setMargin(8)
+        self._control_status = QLabel("Kamera nieaktywna")
+        self._control_status.setProperty("role", "status")
+        self._control_status.setWordWrap(True)
+        self._control_status.setMargin(8)
+        self._hold_status = QLabel("Przytrzymanie: —")
+        self._hold_status.setProperty("role", "secondary")
+
+        self._mirror_button = QPushButton("Lustro")
+        self._mirror_button.setCheckable(True)
+        self._mirror_button.setToolTip("Odbij obraz kamery w poziomie")
+        self._rotate_button = QPushButton("Obrót 180°")
+        self._rotate_button.setCheckable(True)
+        self._rotate_button.setToolTip("Odwróć obraz kamery do góry nogami")
+        self._start_button.setText("Włącz kamerę")
+        self._start_button.setProperty("primary", True)
+        self._stop_button.hide()
+
+        profile_label = QLabel("Profil")
+        profile_label.setProperty("role", "secondary")
+        self._mode_combo.setMinimumWidth(240)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(profile_label)
+        top.addWidget(self._mode_combo)
+        top.addStretch()
+        top.addWidget(self._mirror_button)
+        top.addWidget(self._rotate_button)
+
+        viewport = QFrame()
+        viewport.setProperty("role", "viewport")
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(1, 1, 1, 1)
+        viewport_layout.addWidget(self._camera_view)
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        for button in (self._start_button, self._pause_button, self._live_toggle_button):
+            controls.addWidget(button, 1)
+        stage = QVBoxLayout()
+        stage.setSpacing(14)
+        stage.addLayout(top)
+        stage.addWidget(viewport, 1)
+        stage.addLayout(controls)
+
+        diag_group = QGroupBox("Stan rozpoznawania")
+        diag_layout = QVBoxLayout()
+        diag_layout.setSpacing(6)
+        for widget in (self._control_status, self._status_label, self._diagnostic_label,
+                       self._context_label, self._effective_action_label, self._hold_status,
+                       self._action_label, self._error_label):
+            diag_layout.addWidget(widget)
+        diag_group.setLayout(diag_layout)
+
+        inspector = QWidget()
+        inspector.setObjectName("TrainingInspector")
+        side = QVBoxLayout(inspector)
+        side.setContentsMargins(0, 0, 10, 0)
+        side.addWidget(diag_group)
+        side.addStretch()
+        inspector_scroll = QScrollArea()
+        inspector_scroll.setWidgetResizable(True)
+        inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inspector_scroll.setFixedWidth(420)
+        inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inspector_scroll.setWidget(inspector)
+
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(28)
+        layout.addLayout(stage, 1)
+        layout.addWidget(inspector_scroll)
+        self._tabs.addTab(tab, "Podgląd i diagnostyka")
+"""
+CALIBRATION = r"""import json
+
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
+
+from src.gesture_assistant.gestures.capture import SampleDetector
+from src.gesture_assistant.gestures.personal import MOVES, PAIR, SINGLE, valid_row
+from src.gesture_assistant.ui.camera_view import CameraView
+from src.gesture_assistant.ui.display_names import GESTURES
+from src.gesture_assistant.ui.widgets import FadeStack, Toggle
+
+SAMPLE_COUNT = 10
+SECTIONS = (
+    ("Gesty jednej dłoni", SINGLE),
+    ("Gesty dwóch dłoni", PAIR),
+    ("Ruchy otwartej dłoni", MOVES),
+)
+ALL_SIGNALS = (*SINGLE, *PAIR, *MOVES)
+
+
+def text_label(text, role="secondary", wrap=True):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.TextFormat.PlainText)
+    widget.setWordWrap(wrap)
+    widget.setProperty("role", role)
+    return widget
+
+
+def put(widget, text):
+    if widget.text() != text:
+        widget.setText(text)
+
+
+def set_state(widget, name, value):
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+
+class CalibrationPage(QWidget):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.settings = QSettings("GestureAssistant", "GestureAssistant")
+        self.capture_session = False
+        self.signal = None
+        self.detector = None
+        self.slots = []
+        self.selected = None
+        self.warning = ""
+        self.source = 0
+        self.session_orientation = (False, False)
+        self.enabled = self.option("Używaj mojej kalibracji", "enabled")
+        self.mirror = self.option("Odbicie lustrzane", "mirror")
+        self.rotate = self.option("Obrót kamery o 180°", "rotate")
+        self.mirror.hide()
+        self.rotate.hide()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.views = FadeStack()
+        self.views.addWidget(self._build_chooser())
+        self.views.addWidget(self._build_session())
+        layout.addWidget(self.views)
+        self.refresh_tiles()
+
+    def option(self, text, key):
+        control = Toggle(text, self)
+        control.setChecked(self.settings.value(key, False, type=bool))
+        control.toggled.connect(lambda checked: self.settings.setValue(key, checked))
+        return control
+
+    def orientation(self):
+        return self.mirror.isChecked(), self.rotate.isChecked()
+
+    def key(self, source, orientation):
+        return f"samples/{source}-{int(orientation[0])}-{int(orientation[1])}"
+
+    def load(self, source, orientation):
+        try:
+            data = json.loads(self.settings.value(self.key(source, orientation), "{}", type=str))
+        except (ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {g.value: rows for g in ALL_SIGNALS if isinstance(rows := data.get(g.value), list)
+                and len(rows) == SAMPLE_COUNT and all(valid_row(g, row) for row in rows)}
+
+    def _build_chooser(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(18)
+        top = QHBoxLayout()
+        heading = QVBoxLayout()
+        heading.setSpacing(4)
+        heading.addWidget(text_label("Kalibracja", "title"))
+        heading.addWidget(text_label(
+            "Wybierz gest lub ruch. Kamera włączy się sama i wyłączy po wyjściu z kalibracji. "
+            "Kalibracja nie wykonuje żadnych akcji."))
+        top.addLayout(heading, 1)
+        top.addWidget(self.enabled, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(top)
+        self.notice = text_label("", "error")
+        layout.addWidget(self.notice)
+        self.tiles = {}
+        for title, items in SECTIONS:
+            group = QGroupBox(title)
+            grid = QGridLayout(group)
+            grid.setSpacing(12)
+            for column in range(3):
+                grid.setColumnStretch(column, 1)
+            for index, item in enumerate(items):
+                tile = QPushButton()
+                tile.setProperty("tile", True)
+                tile.setCursor(Qt.CursorShape.PointingHandCursor)
+                tile.setMinimumHeight(68)
+                tile.clicked.connect(lambda checked=False, value=item.value: self.open_signal(value))
+                grid.addWidget(tile, index // 3, index % 3)
+                self.tiles[item.value] = tile
+            layout.addWidget(group)
+        layout.addStretch()
+        return page
+
+    def _build_session(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        top = QHBoxLayout()
+        top.setSpacing(14)
+        back = QPushButton("← Wszystkie gesty")
+        back.clicked.connect(self.back)
+        top.addWidget(back)
+        self.title = text_label("", "title", wrap=False)
+        top.addWidget(self.title, 1)
+        layout.addLayout(top)
+        body = QHBoxLayout()
+        body.setSpacing(24)
+        viewport = QFrame()
+        viewport.setProperty("role", "viewport")
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(1, 1, 1, 1)
+        self.preview = CameraView()
+        viewport_layout.addWidget(self.preview)
+        body.addWidget(viewport, 1)
+
+        rail = QWidget()
+        rail.setFixedWidth(360)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(0, 0, 0, 0)
+        rail_layout.setSpacing(14)
+        self.instruction = text_label("")
+        rail_layout.addWidget(self.instruction)
+        self.detect = text_label("", "status")
+        self.detect.setMargin(10)
+        rail_layout.addWidget(self.detect)
+        group = QGroupBox("Próbki")
+        group_layout = QVBoxLayout(group)
+        group_layout.setSpacing(12)
+        self.counter = text_label("0 / 10", "title", wrap=False)
+        self.set_note = text_label("")
+        group_layout.addWidget(self.counter)
+        slot_grid = QGridLayout()
+        slot_grid.setSpacing(8)
+        self.slot_buttons = []
+        for index in range(SAMPLE_COUNT):
+            button = QPushButton(str(index + 1))
+            button.setProperty("slot", "empty")
+            button.clicked.connect(lambda checked=False, i=index: self.select_slot(i))
+            slot_grid.addWidget(button, index // 5, index % 5)
+            self.slot_buttons.append(button)
+        group_layout.addLayout(slot_grid)
+        group_layout.addWidget(self.set_note)
+        rail_layout.addWidget(group)
+        self.save_button = QPushButton("Zapisz próbkę")
+        self.save_button.setProperty("primary", True)
+        self.save_button.clicked.connect(self.save_candidate)
+        self.discard_button = QPushButton("Odrzuć wykonany gest")
+        self.discard_button.clicked.connect(self.discard_candidate)
+        self.delete_button = QPushButton("Usuń ostatnią próbkę")
+        self.delete_button.clicked.connect(self.delete_sample)
+        self.clear_button = QPushButton("Wyczyść cały zestaw")
+        self.clear_button.clicked.connect(self.clear_set)
+        for button in (self.save_button, self.discard_button, self.delete_button, self.clear_button):
+            rail_layout.addWidget(button)
+        rail_layout.addStretch()
+        body.addWidget(rail)
+        layout.addLayout(body, 1)
+        return page
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.views.currentIndex() == 0:
+            self.refresh_tiles()
+
+    def refresh_tiles(self):
+        saved = self.load(self.window._camera_index.value(), self.orientation())
+        for value, tile in self.tiles.items():
+            ready = value in saved
+            name = GESTURES[value][0]
+            tile.setText(f"{name}\n{'Gotowe · 10 / 10 próbek' if ready else 'Nie skalibrowano'}")
+            set_state(tile, "ready", ready)
+
+    def open_signal(self, value):
+        window = self.window
+        if window._worker is not None or window._runtime.is_running:
+            self.notice.setText("Wyłącz kamerę w zakładce Sterowanie i spróbuj ponownie.")
+            return
+        self.notice.setText("")
+        self.signal = value
+        self.source = window._camera_index.value()
+        self.session_orientation = self.orientation()
+        saved = self.load(self.source, self.session_orientation).get(value, [])
+        self.slots = [(list(row), None) for row in saved]
+        self.warning = ""
+        self.selected = None
+        self.detector = SampleDetector(value)
+        self.title.setText(GESTURES[value][0])
+        self.instruction.setText(GESTURES[value][1])
+        self.refresh_session()
+        self.views.setCurrentIndex(1)
+        self.capture_session = True
+        window._demo = True
+        window._start_analysis()
+        if window._worker is None:
+            self.capture_session = window._demo = False
+            self.detect.setText(window._error_label.text() or "Nie uruchomiono kamery.")
+
+    def back(self):
+        self.deactivate()
+        self.refresh_tiles()
+
+    def deactivate(self):
+        if self.capture_session and self.window._worker is not None:
+            self.window._stop_analysis()
+        if self.detector is not None:
+            self.detector.reset()
+        if self.views.currentIndex() != 0:
+            self.views.setCurrentIndex(0)
+            self.refresh_tiles()
+
+    def finished(self):
+        if not self.capture_session:
+            return
+        self.capture_session = False
+        self.preview.clear()
+        if self.detector is not None:
+            self.detector.reset()
+        if self.window._failed:
+            self.detect.setText(self.window._error_label.text() or "Błąd kamery.")
+        self.refresh_session()
+
+    def observe(self, frame, result):
+        if not self.capture_session or self.detector is None:
+            return
+        height, width = frame.shape[:2]
+        hands = tuple(hand for hand in result.hands if len(hand.landmarks) == 21)
+        if self.isVisible():
+            self.preview.set_frame(frame, hands)
+        self.detector.update(hands, result.timestamp_ms, width, height)
+        self.refresh_session()
+
+    def select_slot(self, index):
+        if index >= len(self.slots):
+            return
+        self.selected = None if self.selected == index else index
+        self.refresh_session()
+
+    def save_candidate(self):
+        candidate = self.detector.candidate if self.detector else None
+        if candidate is None:
+            return
+        row, area = candidate
+        if self.selected is not None:
+            self.slots[self.selected] = (row, area)
+            self.selected = None
+        else:
+            if len(self.slots) >= SAMPLE_COUNT:
+                return
+            known = all(zone is not None for _, zone in self.slots)
+            if (area is not None and known and len(self.slots) == SAMPLE_COUNT - 1
+                    and len({zone for _, zone in self.slots} | {area}) < 3):
+                self.warning = "Ostatnią próbkę pokaż w innym obszarze obrazu."
+                self.refresh_session()
+                return
+            self.slots.append((row, area))
+        self.warning = ""
+        self.detector.reset()
+        self.persist()
+        self.refresh_session()
+
+    def discard_candidate(self):
+        self.warning = ""
+        if self.detector is not None:
+            self.detector.reset()
+        self.refresh_session()
+
+    def delete_sample(self):
+        if not self.slots:
+            return
+        del self.slots[self.selected if self.selected is not None else -1]
+        self.warning = ""
+        self.selected = None
+        self.persist()
+        self.refresh_session()
+
+    def clear_set(self):
+        self.warning = ""
+        self.slots.clear()
+        self.selected = None
+        self.persist()
+        self.refresh_session()
+
+    def persist(self):
+        samples = self.load(self.source, self.session_orientation)
+        if len(self.slots) == SAMPLE_COUNT:
+            samples[self.signal] = [row for row, _ in self.slots]
+        else:
+            samples.pop(self.signal, None)
+        self.settings.setValue(self.key(self.source, self.session_orientation), json.dumps(samples))
+        self.settings.sync()
+        if self.settings.status() != QSettings.Status.NoError:
+            self.warning = "Nie udało się zapisać próbek w ustawieniach systemu."
+
+    def refresh_session(self):
+        if self.signal is None:
+            return
+        count = len(self.slots)
+        candidate = self.detector.candidate if self.detector else None
+        for index, button in enumerate(self.slot_buttons):
+            state = "empty" if index >= count else "selected" if index == self.selected else "full"
+            set_state(button, "slot", state)
+        put(self.counter, f"{count} / {SAMPLE_COUNT}")
+        if count == SAMPLE_COUNT:
+            note = "Zestaw kompletny i zapisany. Włącz „Używaj mojej kalibracji” i uruchom nową sesję."
+        elif self.selected is not None:
+            note = "Wybrana próbka zostanie zastąpiona następną wykonaną."
+        else:
+            note = "Zestaw niekompletny — zostanie użyty dopiero po zebraniu 10 próbek."
+        put(self.set_note, self.warning or note)
+        replace = self.selected is not None
+        put(self.save_button, "Zamień wybraną próbkę" if replace else "Zapisz próbkę")
+        self.save_button.setEnabled(candidate is not None and (replace or count < SAMPLE_COUNT))
+        self.discard_button.setEnabled(candidate is not None)
+        put(self.delete_button, "Usuń wybraną próbkę" if replace else "Usuń ostatnią próbkę")
+        self.delete_button.setEnabled(count > 0)
+        self.clear_button.setEnabled(count > 0)
+        if not self.capture_session:
+            return
+        if candidate is not None:
+            put(self.detect, "Wykryto wykonanie. Kliknij „Zapisz próbkę”, odrzuć je albo wykonaj ponownie.")
+        elif self.detector.state == "hold":
+            put(self.detect, "Trzymaj pozycję nieruchomo…" if not self.detector.is_motion
+                else "Wykonaj jeden płynny ruch w całości.")
+        else:
+            put(self.detect, "Pokaż dłonie do kamery." if self.detector.hands_needed == 2
+                else "Pokaż dłoń do kamery.")
+"""
+CAPTURE = r"""import math
+from collections import deque
+
+from src.gesture_assistant.gestures.definitions import GestureConfig, Motion, Quality
+from src.gesture_assistant.gestures.personal import (
+    MOVES,
+    PAIR,
+    features,
+    motion_sample,
+    pair_features,
+    palm_center,
+)
+from src.gesture_assistant.gestures.quality import inspect_hand
+
+STABLE_MS = 500
+STABLE_FRAMES = 6
+STABLE_SPREAD = 0.05
+MAX_GAP_MS = 250
+TRAIL_MS = 3000
+NEW_MOVE_GAP_MS = 400
+MOVE_VALUES = {move.value for move in MOVES}
+PAIR_VALUES = {gesture.value for gesture in PAIR}
+
+
+class SampleDetector:
+    '''Wykrywa wykonany gest lub ruch i trzyma kandydata na próbkę do decyzji użytkownika.'''
+
+    def __init__(self, signal):
+        self.signal = signal
+        self.is_motion = signal in MOVE_VALUES
+        self.hands_needed = 2 if signal in PAIR_VALUES else 1
+        self.config = GestureConfig()
+        self.candidate = None
+        self.state = "idle"
+        self._frames = deque()
+        self._stable = False
+        self._candidate_end = None
+
+    def reset(self):
+        self.candidate = None
+        self.state = "idle"
+        self._frames.clear()
+        self._stable = False
+        self._candidate_end = None
+
+    def update(self, hands, timestamp_ms, width, height):
+        usable = len(hands) == self.hands_needed and all(
+            inspect_hand(hand, width, height, self.config)[0] == Quality.VALID for hand in hands
+        )
+        if not usable:
+            self._frames.clear()
+            self._stable = False
+        elif self.is_motion:
+            self._update_motion(hands[0], timestamp_ms)
+        else:
+            self._update_pose(hands, timestamp_ms, width, height)
+        if self.candidate is not None:
+            self.state = "ready"
+        else:
+            self.state = "hold" if usable else "idle"
+        return self.state
+
+    def _push(self, timestamp_ms, value):
+        if self._frames and timestamp_ms - self._frames[-1][0] > MAX_GAP_MS:
+            self._frames.clear()
+            self._stable = False
+        if self._frames and timestamp_ms <= self._frames[-1][0]:
+            return False
+        self._frames.append((timestamp_ms, value))
+        limit = TRAIL_MS if self.is_motion else 2 * STABLE_MS
+        while self._frames and timestamp_ms - self._frames[0][0] > limit:
+            self._frames.popleft()
+        return True
+
+    def _update_pose(self, hands, timestamp_ms, width, height):
+        vector = (features(hands[0], width, height) if self.hands_needed == 1
+                  else pair_features(hands, width, height))
+        if vector is None:
+            self._frames.clear()
+            self._stable = False
+            return
+        if not self._push(timestamp_ms, vector):
+            return
+        recent = [value for stamp, value in self._frames if stamp >= timestamp_ms - STABLE_MS]
+        covers = self._frames[0][0] <= timestamp_ms - STABLE_MS + 80
+        stable = False
+        if len(recent) >= STABLE_FRAMES and covers:
+            size = len(recent[0])
+            mean = [sum(row[i] for row in recent) / len(recent) for i in range(size)]
+            spread = max(math.dist(row, mean) / math.sqrt(size) for row in recent)
+            stable = spread <= STABLE_SPREAD
+        if stable and not self._stable:
+            wrists = [hand.landmarks[0] for hand in hands]
+            area = tuple(
+                min(2, max(0, int(3 * sum(getattr(w, axis) for w in wrists) / len(wrists))))
+                for axis in ("x", "y")
+            )
+            self.candidate = (list(vector), area)
+        self._stable = stable
+
+    def _update_motion(self, hand, timestamp_ms):
+        if not self._push(timestamp_ms, palm_center(hand)):
+            return
+        trail = list(self._frames)
+        for start in range(max(0, len(trail) - 3)):
+            row = motion_sample(Motion(self.signal), trail[start:])
+            if row is not None:
+                break
+        else:
+            return
+        fresh = self._candidate_end is None or timestamp_ms - self._candidate_end > NEW_MOVE_GAP_MS
+        if self.candidate is None or fresh or row[0] >= self.candidate[0][0]:
+            self.candidate = (row, None)
+        self._candidate_end = timestamp_ms
+"""
+TEST_CAPTURE = r"""from dataclasses import replace
+
+from src.gesture_assistant.gestures.capture import SampleDetector
+from src.gesture_assistant.gestures.definitions import Gesture
+from tests.gesture_samples import sample
+
+
+def shifted(hand, dx=0.0, dy=0.0):
+    points = tuple(replace(point, x=point.x + dx, y=point.y + dy) for point in hand.landmarks)
+    return replace(hand, landmarks=points)
+
+
+def test_pose_candidate_appears_after_stable_hold_and_survives_release():
+    detector = SampleDetector("FIST")
+    hand = sample(Gesture.FIST)
+    states = [detector.update((hand,), i * 50, 640, 480) for i in range(14)]
+    assert states[0] == "hold"
+    assert states[-1] == "ready"
+    row, area = detector.candidate
+    assert len(row) == 42 and len(area) == 2
+    assert detector.update((), 800, 640, 480) == "ready"
+    detector.reset()
+    assert detector.candidate is None and detector.state == "idle"
+
+
+def test_changing_hand_shape_is_not_a_pose_candidate():
+    detector = SampleDetector("FIST")
+    for i in range(20):
+        gesture = Gesture.FIST if i % 2 else Gesture.OPEN_PALM
+        detector.update((sample(gesture),), i * 50, 640, 480)
+    assert detector.candidate is None
+
+
+def test_pair_needs_two_hands():
+    detector = SampleDetector("DOUBLE_FIST")
+    left, right = sample(Gesture.FIST, "Left", dx=-0.2), sample(Gesture.FIST, "Right", dx=0.2)
+    assert detector.update((left,), 0, 640, 480) == "idle"
+    for i in range(14):
+        detector.update((left, right), 100 + i * 50, 640, 480)
+    assert detector.candidate is not None and len(detector.candidate[0]) == 86
+
+
+def test_swipe_candidate_waits_for_user_decision_and_rejects_jitter():
+    detector = SampleDetector("SWIPE_RIGHT")
+    for i in range(8):
+        detector.update((shifted(sample(Gesture.OPEN_PALM), dx=0.05 * i),), i * 60, 640, 480)
+    assert detector.candidate is not None
+    row, area = detector.candidate
+    assert area is None and row[0] >= 0.25
+    assert detector.update((), 700, 640, 480) == "ready"
+    wrong = SampleDetector("SWIPE_LEFT")
+    for i in range(8):
+        wrong.update((shifted(sample(Gesture.OPEN_PALM), dx=0.05 * i),), i * 60, 640, 480)
+    assert wrong.candidate is None
+"""
+TILE_QSS = r"""    QPushButton[tile="true"] {{ text-align: left; background: {t.SURFACE}; border: 1px solid {soft};
+        border-radius: 14px; padding: 14px 18px; }}
+    QPushButton[tile="true"]:hover {{ background: {hover}; border-color: {t.MAGENTA}; }}
+    QPushButton[tile="true"][ready="true"] {{ background: {wash}; border-color: {dim}; }}
+    QPushButton[slot] {{ min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px;
+        padding: 0; border-radius: 19px; border: 1px solid {t.BORDER}; color: {t.SECONDARY}; }}
+    QPushButton[slot="full"] {{ background: {t.ACCENT}; color: {t.ON_ACCENT}; border-color: {t.ACCENT}; }}
+    QPushButton[slot="selected"] {{ background: {t.MAGENTA}; color: {t.ON_ACCENT}; border-color: {t.MAGENTA}; }}
+"""
+
+
+def fail(message):
+    print("BŁĄD:", message)
+    print("Nic nie zostało zmienione.")
+    sys.exit(1)
+
+
+def replace_exact(text, old, new, label):
+    if text.count(old) != 1:
+        fail(f"nie znaleziono fragmentu: {label} (czy nałożono wersje 3 i 4?)")
+    return text.replace(old, new)
+
+
+def main_window(text):
+    text = re.sub(
+        r"    def _build_preview_tab\(self\) -> None:\n.*?        self\._tabs\.addTab\(tab, \"Podgląd i diagnostyka\"\)\n",
+        lambda m: PREVIEW,
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if "profile_label" not in text:
+        fail("nie znaleziono zakładki podglądu")
+    return replace_exact(text, '"index", "Numer kamery"', '"index", "Kamera"', "nazwa pola kamery")
+
+
+def theme(text):
+    if 'QPushButton[tile="true"]' in text:
+        fail("wersja 5 jest już nałożona")
+    anchor = "    QPushButton:focus {{ border-color: {t.MAGENTA}; }}\n"
+    return replace_exact(text, anchor, anchor + TILE_QSS, "styl przycisków")
+
+
+def workspace(text):
+    text = replace_exact(
+        text,
+        "    def navigate(self, index):\n        self.pages.setCurrentIndex(index)\n",
+        "    def navigate(self, index):\n        if index != 3:\n            self.calibration.deactivate()\n"
+        "        self.pages.setCurrentIndex(index)\n",
+        "przechodzenie między stronami",
+    )
+    return replace_exact(text, "body_layout.setContentsMargins(32, 26, 32, 26)",
+                         "body_layout.setContentsMargins(32, 18, 32, 18)", "marginesy strony")
+
+
+def main():
+    if not (ROOT / "main.py").is_file() or not UI.is_dir():
+        fail("uruchom skrypt w katalogu projektu, obok main.py")
+    result = {}
+    for path, function in ((UI / "main_window.py", main_window), (UI / "theme.py", theme),
+                           (UI / "workspace.py", workspace)):
+        if not path.is_file():
+            fail(f"brak pliku {path.relative_to(ROOT)}")
+        result[path] = function(path.read_text(encoding="utf-8"))
+    result[UI / "calibration.py"] = CALIBRATION
+    result[PACKAGE / "gestures" / "capture.py"] = CAPTURE
+    if TESTS.is_dir():
+        result[TESTS / "test_capture.py"] = TEST_CAPTURE
+    for path, text in result.items():
+        compile(text, str(path), "exec")
+    backup = ROOT / "_backup_redesign_v5"
+    backup.mkdir(exist_ok=True)
+    for path in result:
+        if path.exists():
+            shutil.copy2(path, backup / path.name)
+    for path, text in result.items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+    print("Gotowe. Kopie starych plików: _backup_redesign_v5")
+
+
+main()
+
+========== KONIEC PLIKU ==========
+
 ========== PLIK: config.json ==========
 {
   "schema_version": 1,
-  "mode": "Auto",
+  "mode": "System",
   "camera": {
     "index": 0,
     "fps_limit": 30,
@@ -798,9 +1516,11 @@ class AppState(QObject):
 import argparse
 import sys
 
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
 from src.gesture_assistant.ui.main_window import MainWindow
+from src.gesture_assistant.ui.workspace import app_icon
 
 
 def main() -> int:
@@ -809,6 +1529,11 @@ def main() -> int:
     parser.add_argument("--demo", action="store_true", help="Podgląd bez wykonywania akcji")
     args, qt_args = parser.parse_known_args()
     application = QApplication([sys.argv[0], *qt_args])
+    font = QFont()
+    font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
+    font.setPointSize(10)
+    application.setFont(font)
+    application.setWindowIcon(app_icon())
     window = MainWindow(config_path=args.config)
     window.show()
     if args.demo:
@@ -1894,14 +2619,11 @@ def read_windows_foreground():
     kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel.CloseHandle.restype = wintypes.BOOL
-    import pygetwindow
-
-    window = pygetwindow.getActiveWindow()
-    hwnd = getattr(window, "_hWnd", None) if window is not None else None
-    if not hwnd or hwnd != user.GetForegroundWindow():
+    hwnd = user.GetForegroundWindow()
+    if not hwnd:
         return None
     pid = wintypes.DWORD()
-    if not user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+    if not user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value:
         return None
     handle = kernel.OpenProcess(0x1000, False, pid.value)
     if not handle:
@@ -1916,7 +2638,6 @@ def read_windows_foreground():
         return Foreground(int(hwnd), pid.value, buffer.value)
     finally:
         kernel.CloseHandle(handle)
-
 
 class ContextDetector:
     def __init__(self, reader=read_windows_foreground, clock=clock_ms):
@@ -2564,6 +3285,124 @@ class PoseResult:
 ========== PLIK: src\gesture_assistant\gestures\__init__.py ==========
 """Geometry-based hand gesture recognition, independent of Qt."""
 
+
+========== KONIEC PLIKU ==========
+
+========== PLIK: src\gesture_assistant\gestures\capture.py ==========
+import math
+from collections import deque
+
+from src.gesture_assistant.gestures.definitions import GestureConfig, Motion, Quality
+from src.gesture_assistant.gestures.personal import (
+    MOVES,
+    PAIR,
+    features,
+    motion_sample,
+    pair_features,
+    palm_center,
+)
+from src.gesture_assistant.gestures.quality import inspect_hand
+
+STABLE_MS = 500
+STABLE_FRAMES = 6
+STABLE_SPREAD = 0.05
+MAX_GAP_MS = 250
+TRAIL_MS = 3000
+NEW_MOVE_GAP_MS = 400
+MOVE_VALUES = {move.value for move in MOVES}
+PAIR_VALUES = {gesture.value for gesture in PAIR}
+
+
+class SampleDetector:
+    '''Wykrywa wykonany gest lub ruch i trzyma kandydata na próbkę do decyzji użytkownika.'''
+
+    def __init__(self, signal):
+        self.signal = signal
+        self.is_motion = signal in MOVE_VALUES
+        self.hands_needed = 2 if signal in PAIR_VALUES else 1
+        self.config = GestureConfig()
+        self.candidate = None
+        self.state = "idle"
+        self._frames = deque()
+        self._stable = False
+        self._candidate_end = None
+
+    def reset(self):
+        self.candidate = None
+        self.state = "idle"
+        self._frames.clear()
+        self._stable = False
+        self._candidate_end = None
+
+    def update(self, hands, timestamp_ms, width, height):
+        usable = len(hands) == self.hands_needed and all(
+            inspect_hand(hand, width, height, self.config)[0] == Quality.VALID for hand in hands
+        )
+        if not usable:
+            self._frames.clear()
+            self._stable = False
+        elif self.is_motion:
+            self._update_motion(hands[0], timestamp_ms)
+        else:
+            self._update_pose(hands, timestamp_ms, width, height)
+        if self.candidate is not None:
+            self.state = "ready"
+        else:
+            self.state = "hold" if usable else "idle"
+        return self.state
+
+    def _push(self, timestamp_ms, value):
+        if self._frames and timestamp_ms - self._frames[-1][0] > MAX_GAP_MS:
+            self._frames.clear()
+            self._stable = False
+        if self._frames and timestamp_ms <= self._frames[-1][0]:
+            return False
+        self._frames.append((timestamp_ms, value))
+        limit = TRAIL_MS if self.is_motion else 2 * STABLE_MS
+        while self._frames and timestamp_ms - self._frames[0][0] > limit:
+            self._frames.popleft()
+        return True
+
+    def _update_pose(self, hands, timestamp_ms, width, height):
+        vector = (features(hands[0], width, height) if self.hands_needed == 1
+                  else pair_features(hands, width, height))
+        if vector is None:
+            self._frames.clear()
+            self._stable = False
+            return
+        if not self._push(timestamp_ms, vector):
+            return
+        recent = [value for stamp, value in self._frames if stamp >= timestamp_ms - STABLE_MS]
+        covers = self._frames[0][0] <= timestamp_ms - STABLE_MS + 80
+        stable = False
+        if len(recent) >= STABLE_FRAMES and covers:
+            size = len(recent[0])
+            mean = [sum(row[i] for row in recent) / len(recent) for i in range(size)]
+            spread = max(math.dist(row, mean) / math.sqrt(size) for row in recent)
+            stable = spread <= STABLE_SPREAD
+        if stable and not self._stable:
+            wrists = [hand.landmarks[0] for hand in hands]
+            area = tuple(
+                min(2, max(0, int(3 * sum(getattr(w, axis) for w in wrists) / len(wrists))))
+                for axis in ("x", "y")
+            )
+            self.candidate = (list(vector), area)
+        self._stable = stable
+
+    def _update_motion(self, hand, timestamp_ms):
+        if not self._push(timestamp_ms, palm_center(hand)):
+            return
+        trail = list(self._frames)
+        for start in range(max(0, len(trail) - 3)):
+            row = motion_sample(Motion(self.signal), trail[start:])
+            if row is not None:
+                break
+        else:
+            return
+        fresh = self._candidate_end is None or timestamp_ms - self._candidate_end > NEW_MOVE_GAP_MS
+        if self.candidate is None or fresh or row[0] >= self.candidate[0][0]:
+            self.candidate = (row, None)
+        self._candidate_end = timestamp_ms
 
 ========== KONIEC PLIKU ==========
 
@@ -4026,16 +4865,45 @@ class AppearancePage(QWidget):
 
 ========== PLIK: src\gesture_assistant\ui\calibration.py ==========
 import json
-import time
 
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
 
-from src.gesture_assistant.gestures.definitions import Gesture, GestureConfig, Motion, Quality
-from src.gesture_assistant.gestures.personal import MOVES, PAIR, SINGLE, features, motion_sample, pair_features, palm_center, valid_row
-from src.gesture_assistant.gestures.quality import inspect_hand
+from src.gesture_assistant.gestures.capture import SampleDetector
+from src.gesture_assistant.gestures.personal import MOVES, PAIR, SINGLE, valid_row
 from src.gesture_assistant.ui.camera_view import CameraView
 from src.gesture_assistant.ui.display_names import GESTURES
+from src.gesture_assistant.ui.widgets import FadeStack, Toggle
+
+SAMPLE_COUNT = 10
+SECTIONS = (
+    ("Gesty jednej dłoni", SINGLE),
+    ("Gesty dwóch dłoni", PAIR),
+    ("Ruchy otwartej dłoni", MOVES),
+)
+ALL_SIGNALS = (*SINGLE, *PAIR, *MOVES)
+
+
+def text_label(text, role="secondary", wrap=True):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.TextFormat.PlainText)
+    widget.setWordWrap(wrap)
+    widget.setProperty("role", role)
+    return widget
+
+
+def put(widget, text):
+    if widget.text() != text:
+        widget.setText(text)
+
+
+def set_state(widget, name, value):
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
 
 
 class CalibrationPage(QWidget):
@@ -4043,49 +4911,31 @@ class CalibrationPage(QWidget):
         super().__init__(window)
         self.window = window
         self.settings = QSettings("GestureAssistant", "GestureAssistant")
-        self.pending = []
-        self.last = None
         self.capture_session = False
-        self.recording = None
-        self.recording_side = None
-        layout = QVBoxLayout(self)
-        title = QLabel("Kalibracja gestów")
-        title.setProperty("role", "title")
-        layout.addWidget(title)
-        self.enabled = self.option(layout, "Używaj mojej kalibracji", "enabled")
-        self.mirror = self.option(layout, "Odbicie lustrzane", "mirror")
-        self.rotate = self.option(layout, "Obrót kamery o 180°", "rotate")
+        self.signal = None
+        self.detector = None
+        self.slots = []
+        self.selected = None
+        self.warning = ""
+        self.source = 0
+        self.session_orientation = (False, False)
+        self.enabled = self.option("Używaj mojej kalibracji", "enabled")
+        self.mirror = self.option("Odbicie lustrzane", "mirror")
+        self.rotate = self.option("Obrót kamery o 180°", "rotate")
         self.mirror.hide()
         self.rotate.hide()
-        hint = QLabel("Ustawienia obowiązują od następnej sesji kamery. Wybierz gest i zapisz "
-                      "10 osobnych próbek. Dla pozy rozłóż próbki na 3 obszary i opuszczaj dłonie. "
-                      "Dla ruchu kliknij Zapisz, wykonaj jeden swipe i kliknij Zapisz ponownie. "
-                      "Kalibracja nie wykonuje akcji.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        self.gesture = QComboBox()
-        for gesture in (*SINGLE, *PAIR, *MOVES):
-            self.gesture.addItem(GESTURES[gesture.value][0], gesture.value)
-        self.gesture.currentIndexChanged.connect(self.reset_pending)
-        layout.addWidget(self.gesture)
-        self.preview = CameraView()
-        layout.addWidget(self.preview, 1)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        for text, callback in (("Uruchom kamerę do kalibracji", self.start),
-                               ("Zapisz pokazaną próbkę", self.capture),
-                               ("Zakończ podgląd kalibracji", self.stop)):
-            button = QPushButton(text)
-            button.clicked.connect(callback)
-            layout.addWidget(button)
-        self.reset_pending()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.views = FadeStack()
+        self.views.addWidget(self._build_chooser())
+        self.views.addWidget(self._build_session())
+        layout.addWidget(self.views)
+        self.refresh_tiles()
 
-    def option(self, layout, text, key):
-        control = QCheckBox(text)
+    def option(self, text, key):
+        control = Toggle(text, self)
         control.setChecked(self.settings.value(key, False, type=bool))
         control.toggled.connect(lambda checked: self.settings.setValue(key, checked))
-        layout.addWidget(control)
         return control
 
     def orientation(self):
@@ -4101,126 +4951,279 @@ class CalibrationPage(QWidget):
             return {}
         if not isinstance(data, dict):
             return {}
-        return {g.value: rows for g in (*SINGLE, *PAIR, *MOVES) if isinstance(rows := data.get(g.value), list)
-                and len(rows) == 10 and all(valid_row(g, row) for row in rows)}
+        return {g.value: rows for g in ALL_SIGNALS if isinstance(rows := data.get(g.value), list)
+                and len(rows) == SAMPLE_COUNT and all(valid_row(g, row) for row in rows)}
 
-    def reset_pending(self):
-        self.pending.clear()
-        self.recording = None
-        self.status.setText(GESTURES[self.gesture.currentData()][1] + " · 0/10 próbek")
+    def _build_chooser(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(18)
+        top = QHBoxLayout()
+        heading = QVBoxLayout()
+        heading.setSpacing(4)
+        heading.addWidget(text_label("Kalibracja", "title"))
+        heading.addWidget(text_label(
+            "Wybierz gest lub ruch. Kamera włączy się sama i wyłączy po wyjściu z kalibracji. "
+            "Kalibracja nie wykonuje żadnych akcji."))
+        top.addLayout(heading, 1)
+        top.addWidget(self.enabled, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(top)
+        self.notice = text_label("", "error")
+        layout.addWidget(self.notice)
+        self.tiles = {}
+        for title, items in SECTIONS:
+            group = QGroupBox(title)
+            grid = QGridLayout(group)
+            grid.setSpacing(12)
+            for column in range(3):
+                grid.setColumnStretch(column, 1)
+            for index, item in enumerate(items):
+                tile = QPushButton()
+                tile.setProperty("tile", True)
+                tile.setCursor(Qt.CursorShape.PointingHandCursor)
+                tile.setMinimumHeight(68)
+                tile.clicked.connect(lambda checked=False, value=item.value: self.open_signal(value))
+                grid.addWidget(tile, index // 3, index % 3)
+                self.tiles[item.value] = tile
+            layout.addWidget(group)
+        layout.addStretch()
+        return page
 
-    def start(self):
-        if self.window._worker is not None or self.window._runtime.is_running:
-            self.status.setText("Najpierw zakończ bieżącą sesję w Treningu.")
+    def _build_session(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        top = QHBoxLayout()
+        top.setSpacing(14)
+        back = QPushButton("← Wszystkie gesty")
+        back.clicked.connect(self.back)
+        top.addWidget(back)
+        self.title = text_label("", "title", wrap=False)
+        top.addWidget(self.title, 1)
+        layout.addLayout(top)
+        body = QHBoxLayout()
+        body.setSpacing(24)
+        viewport = QFrame()
+        viewport.setProperty("role", "viewport")
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(1, 1, 1, 1)
+        self.preview = CameraView()
+        viewport_layout.addWidget(self.preview)
+        body.addWidget(viewport, 1)
+
+        rail = QWidget()
+        rail.setFixedWidth(360)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(0, 0, 0, 0)
+        rail_layout.setSpacing(14)
+        self.instruction = text_label("")
+        rail_layout.addWidget(self.instruction)
+        self.detect = text_label("", "status")
+        self.detect.setMargin(10)
+        rail_layout.addWidget(self.detect)
+        group = QGroupBox("Próbki")
+        group_layout = QVBoxLayout(group)
+        group_layout.setSpacing(12)
+        self.counter = text_label("0 / 10", "title", wrap=False)
+        self.set_note = text_label("")
+        group_layout.addWidget(self.counter)
+        slot_grid = QGridLayout()
+        slot_grid.setSpacing(8)
+        self.slot_buttons = []
+        for index in range(SAMPLE_COUNT):
+            button = QPushButton(str(index + 1))
+            button.setProperty("slot", "empty")
+            button.clicked.connect(lambda checked=False, i=index: self.select_slot(i))
+            slot_grid.addWidget(button, index // 5, index % 5)
+            self.slot_buttons.append(button)
+        group_layout.addLayout(slot_grid)
+        group_layout.addWidget(self.set_note)
+        rail_layout.addWidget(group)
+        self.save_button = QPushButton("Zapisz próbkę")
+        self.save_button.setProperty("primary", True)
+        self.save_button.clicked.connect(self.save_candidate)
+        self.discard_button = QPushButton("Odrzuć wykonany gest")
+        self.discard_button.clicked.connect(self.discard_candidate)
+        self.delete_button = QPushButton("Usuń ostatnią próbkę")
+        self.delete_button.clicked.connect(self.delete_sample)
+        self.clear_button = QPushButton("Wyczyść cały zestaw")
+        self.clear_button.clicked.connect(self.clear_set)
+        for button in (self.save_button, self.discard_button, self.delete_button, self.clear_button):
+            rail_layout.addWidget(button)
+        rail_layout.addStretch()
+        body.addWidget(rail)
+        layout.addLayout(body, 1)
+        return page
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.views.currentIndex() == 0:
+            self.refresh_tiles()
+
+    def refresh_tiles(self):
+        saved = self.load(self.window._camera_index.value(), self.orientation())
+        for value, tile in self.tiles.items():
+            ready = value in saved
+            name = GESTURES[value][0]
+            tile.setText(f"{name}\n{'Gotowe · 10 / 10 próbek' if ready else 'Nie skalibrowano'}")
+            set_state(tile, "ready", ready)
+
+    def open_signal(self, value):
+        window = self.window
+        if window._worker is not None or window._runtime.is_running:
+            self.notice.setText("Wyłącz kamerę w zakładce Sterowanie i spróbuj ponownie.")
             return
-        self.reset_pending()
-        self.source = self.window._camera_index.value()
+        self.notice.setText("")
+        self.signal = value
+        self.source = window._camera_index.value()
         self.session_orientation = self.orientation()
+        saved = self.load(self.source, self.session_orientation).get(value, [])
+        self.slots = [(list(row), None) for row in saved]
+        self.warning = ""
+        self.selected = None
+        self.detector = SampleDetector(value)
+        self.title.setText(GESTURES[value][0])
+        self.instruction.setText(GESTURES[value][1])
+        self.refresh_session()
+        self.views.setCurrentIndex(1)
         self.capture_session = True
-        self.released = True
-        self.last = None
-        self.window._demo = True
-        self.window._start_analysis()
-        if self.window._worker is None:
-            self.capture_session = self.window._demo = False
-            self.status.setText(self.window._error_label.text() or "Nie uruchomiono kamery.")
+        window._demo = True
+        window._start_analysis()
+        if window._worker is None:
+            self.capture_session = window._demo = False
+            self.detect.setText(window._error_label.text() or "Nie uruchomiono kamery.")
 
-    def stop(self):
-        if self.capture_session:
+    def back(self):
+        self.deactivate()
+        self.refresh_tiles()
+
+    def deactivate(self):
+        if self.capture_session and self.window._worker is not None:
             self.window._stop_analysis()
+        if self.detector is not None:
+            self.detector.reset()
+        if self.views.currentIndex() != 0:
+            self.views.setCurrentIndex(0)
+            self.refresh_tiles()
 
     def finished(self):
-        if self.capture_session:
-            self.capture_session = False
-            self.recording = None
-            self.preview.clear()
-            self.last = None
-            if self.window._failed:
-                self.status.setText(self.window._error_label.text())
+        if not self.capture_session:
+            return
+        self.capture_session = False
+        self.preview.clear()
+        if self.detector is not None:
+            self.detector.reset()
+        if self.window._failed:
+            self.detect.setText(self.window._error_label.text() or "Błąd kamery.")
+        self.refresh_session()
 
     def observe(self, frame, result):
-        if not self.capture_session:
+        if not self.capture_session or self.detector is None:
             return
         height, width = frame.shape[:2]
         hands = tuple(hand for hand in result.hands if len(hand.landmarks) == 21)
         if self.isVisible():
             self.preview.set_frame(frame, hands)
-        if not result.hands:
-            self.released = True
-        self.last = (time.monotonic(), result.hands, width, height)
-        if self.recording is None:
-            return
-        if (len(hands) != 1 or inspect_hand(hands[0], width, height, GestureConfig())[0] != Quality.VALID):
-            if self.recording:
-                self.recording = None
-                self.status.setText("Przerwano próbkę: utracono dłoń. Rozpocznij ponownie.")
-            return
-        timestamp = result.timestamp_ms
-        if self.recording and timestamp == self.recording[-1][0]:
-            return
-        if self.recording and (hands[0].handedness != self.recording_side or
-                               not 0 < timestamp - self.recording[-1][0] <= 250 or
-                               timestamp - self.recording[0][0] > 3000):
-            self.recording = None
-            self.status.setText("Przerwano próbkę: zmiana dłoni, luka lub ponad 3 sekundy.")
-            return
-        self.recording_side = hands[0].handedness
-        self.recording.append((timestamp, palm_center(hands[0])))
+        self.detector.update(hands, result.timestamp_ms, width, height)
+        self.refresh_session()
 
-    def capture(self):
-        if not self.capture_session or self.last is None:
-            self.status.setText("Najpierw uruchom podgląd kalibracji.")
+    def select_slot(self, index):
+        if index >= len(self.slots):
             return
-        signal = self.gesture.currentData()
-        if signal in {m.value for m in MOVES}:
-            if self.recording is None:
-                self.recording = []
-                self.status.setText("Nagrywanie: wykonaj jeden ruch otwartą dłonią i kliknij Zapisz ponownie.")
-            else:
-                row = motion_sample(Motion(signal), self.recording)
-                self.recording = None
-                if row is None:
-                    self.status.setText("Próbka odrzucona: sprawdź kierunek, płynność i czas ruchu.")
-                    return
-                self.store_sample(row, None)
-            return
-        count = 2 if Gesture(signal) in PAIR else 1
-        if not self.released:
-            self.status.setText(f"Opuść dłoń przed następną próbką · {len(self.pending)}/10")
-            return
-        seen, hands, width, height = self.last
-        if (time.monotonic() - seen > 0.25 or len(hands) != count
-                or any(inspect_hand(h, width, height, GestureConfig())[0] != Quality.VALID for h in hands)):
-            self.status.setText(f"Pokaż wymagane dłonie w całości ({count}) i spróbuj ponownie.")
-            return
-        vector = features(hands[0], width, height) if count == 1 else pair_features(hands, width, height)
-        if vector is None:
-            self.status.setText("Nie można zapisać tej próbki.")
-            return
-        wrists = [h.landmarks[0] for h in hands]
-        area = tuple(int(3 * sum(getattr(w, axis) for w in wrists) / count) for axis in ("x", "y"))
-        self.store_sample(vector, area)
+        self.selected = None if self.selected == index else index
+        self.refresh_session()
 
-    def store_sample(self, vector, area):
-        if area is not None and len(self.pending) == 9 and len({zone for _, zone in self.pending} | {area}) < 3:
-            self.status.setText("9/10 — ostatnią próbkę pokaż w innym obszarze obrazu.")
+    def save_candidate(self):
+        candidate = self.detector.candidate if self.detector else None
+        if candidate is None:
             return
-        self.pending.append((vector, area))
-        self.released = False
-        if len(self.pending) == 10:
-            samples = self.load(self.source, self.session_orientation)
-            samples[self.gesture.currentData()] = [values for values, _ in self.pending]
-            self.settings.setValue(self.key(self.source, self.session_orientation), json.dumps(samples))
-            self.settings.sync()
-            self.pending.clear()
-            if self.settings.status() == QSettings.Status.NoError:
-                self.status.setText("Zapisano 10 próbek. Włącz kalibrację i rozpocznij nową sesję.")
-            else:
-                self.status.setText("Nie udało się zapisać próbek w ustawieniach systemu.")
+        row, area = candidate
+        if self.selected is not None:
+            self.slots[self.selected] = (row, area)
+            self.selected = None
         else:
-            self.status.setText(f"{len(self.pending)}/10 · rozpocznij kolejną próbkę" if area is None
-                                else f"{len(self.pending)}/10 · opuść dłonie i zmień położenie w kadrze")
+            if len(self.slots) >= SAMPLE_COUNT:
+                return
+            known = all(zone is not None for _, zone in self.slots)
+            if (area is not None and known and len(self.slots) == SAMPLE_COUNT - 1
+                    and len({zone for _, zone in self.slots} | {area}) < 3):
+                self.warning = "Ostatnią próbkę pokaż w innym obszarze obrazu."
+                self.refresh_session()
+                return
+            self.slots.append((row, area))
+        self.warning = ""
+        self.detector.reset()
+        self.persist()
+        self.refresh_session()
 
+    def discard_candidate(self):
+        self.warning = ""
+        if self.detector is not None:
+            self.detector.reset()
+        self.refresh_session()
+
+    def delete_sample(self):
+        if not self.slots:
+            return
+        del self.slots[self.selected if self.selected is not None else -1]
+        self.warning = ""
+        self.selected = None
+        self.persist()
+        self.refresh_session()
+
+    def clear_set(self):
+        self.warning = ""
+        self.slots.clear()
+        self.selected = None
+        self.persist()
+        self.refresh_session()
+
+    def persist(self):
+        samples = self.load(self.source, self.session_orientation)
+        if len(self.slots) == SAMPLE_COUNT:
+            samples[self.signal] = [row for row, _ in self.slots]
+        else:
+            samples.pop(self.signal, None)
+        self.settings.setValue(self.key(self.source, self.session_orientation), json.dumps(samples))
+        self.settings.sync()
+        if self.settings.status() != QSettings.Status.NoError:
+            self.warning = "Nie udało się zapisać próbek w ustawieniach systemu."
+
+    def refresh_session(self):
+        if self.signal is None:
+            return
+        count = len(self.slots)
+        candidate = self.detector.candidate if self.detector else None
+        for index, button in enumerate(self.slot_buttons):
+            state = "empty" if index >= count else "selected" if index == self.selected else "full"
+            set_state(button, "slot", state)
+        put(self.counter, f"{count} / {SAMPLE_COUNT}")
+        if count == SAMPLE_COUNT:
+            note = "Zestaw kompletny i zapisany. Włącz „Używaj mojej kalibracji” i uruchom nową sesję."
+        elif self.selected is not None:
+            note = "Wybrana próbka zostanie zastąpiona następną wykonaną."
+        else:
+            note = "Zestaw niekompletny — zostanie użyty dopiero po zebraniu 10 próbek."
+        put(self.set_note, self.warning or note)
+        replace = self.selected is not None
+        put(self.save_button, "Zamień wybraną próbkę" if replace else "Zapisz próbkę")
+        self.save_button.setEnabled(candidate is not None and (replace or count < SAMPLE_COUNT))
+        self.discard_button.setEnabled(candidate is not None)
+        put(self.delete_button, "Usuń wybraną próbkę" if replace else "Usuń ostatnią próbkę")
+        self.delete_button.setEnabled(count > 0)
+        self.clear_button.setEnabled(count > 0)
+        if not self.capture_session:
+            return
+        if candidate is not None:
+            put(self.detect, "Wykryto wykonanie. Kliknij „Zapisz próbkę”, odrzuć je albo wykonaj ponownie.")
+        elif self.detector.state == "hold":
+            put(self.detect, "Trzymaj pozycję nieruchomo…" if not self.detector.is_motion
+                else "Wykonaj jeden płynny ruch w całości.")
+        else:
+            put(self.detect, "Pokaż dłonie do kamery." if self.detector.hands_needed == 2
+                else "Pokaż dłoń do kamery.")
 
 ========== KONIEC PLIKU ==========
 
@@ -4229,8 +5232,12 @@ import math
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtCore import (
+    QPoint, QRect, Qt, QRectF,
+)
+from PySide6.QtGui import (
+    QColor, QImage, QPainter, QPen, QPainterPath,
+)
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from src.gesture_assistant.ui import tokens
@@ -4293,6 +5300,9 @@ class CameraView(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 13, 13)
+        painter.setClipPath(clip)
         painter.fillRect(self.rect(), QColor(tokens.BACKGROUND))
 
         if self._image is None:
@@ -4441,22 +5451,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QSpinBox,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
+    QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget,
+    QVBoxLayout, QWidget, QFrame,
 )
 
 from src.gesture_assistant.config.schema import validate_config
@@ -4476,6 +5473,7 @@ from src.gesture_assistant.integrations.teams import DEFAULT_SHORTCUTS as TEAMS_
 from src.gesture_assistant.ui.camera_view import CameraView
 from src.gesture_assistant.ui.display_names import GESTURES, PROFILES, action_name, gesture_name
 from src.gesture_assistant.ui.theme import get_stylesheet
+from src.gesture_assistant.ui.widgets import ComboBox, ExpiringLabel, Toggle
 from src.gesture_assistant.ui.workspace import Workspace
 from src.gesture_assistant.vision.camera_worker import CameraWorker
 from src.gesture_assistant.vision.hand_provider import MediaPipeHandProvider
@@ -4616,7 +5614,7 @@ class MainWindow(QMainWindow):
         self._live_toggle_button = QPushButton("Tryb: Symulacja" if is_dry else "Tryb: Sterowanie")
         self._live_toggle_button.clicked.connect(self._toggle_execution_mode)
 
-        self._mode_combo = QComboBox()
+        self._mode_combo = ComboBox()
         for mode in MODES:
             self._mode_combo.addItem(PROFILES[mode], mode)
         self._mode_combo.setCurrentIndex(self._mode_combo.findData(self._config["mode"]))
@@ -4632,7 +5630,7 @@ class MainWindow(QMainWindow):
         self._diagnostic_label.setVisible(self._config["feedback"]["enabled"])
         self._motion_text = "NONE"
         self._motion_until = 0.0
-        self._error_label = QLabel(self._config_message)
+        self._error_label = ExpiringLabel(self._config_message)
         self._error_label.setWordWrap(True)
         self._error_label.setProperty("role", "error")
         self._action_label = QLabel("Włącz sterowanie gestami")
@@ -4657,7 +5655,7 @@ class MainWindow(QMainWindow):
         self._rotate_button.toggled.connect(self._change_camera_orientation)
         self.setCentralWidget(self._workspace)
 
-        self._start_button.clicked.connect(self._start_analysis)
+        self._start_button.clicked.connect(self._toggle_camera)
         self._stop_button.clicked.connect(self._stop_analysis)
 
         self._timer = QTimer(self)
@@ -4671,79 +5669,86 @@ class MainWindow(QMainWindow):
 
     def _build_preview_tab(self) -> None:
         tab = QWidget()
-        controls = QFormLayout()
-        controls.addRow("Numer kamery", self._camera_index)
-        controls.addRow("Profil", self._mode_combo)
-        control_buttons = QVBoxLayout()
-        self._start_button.setProperty("primary", True)
-        for button in (self._start_button, self._pause_button, self._stop_button,
-                       self._live_toggle_button):
-            control_buttons.addWidget(button)
-        controls.addRow(control_buttons)
-
-        diag_group = QGroupBox("Stan rozpoznawania")
-        diag_layout = QVBoxLayout()
-        self._control_status = QLabel("Kamera nieaktywna")
-        self._control_status.setProperty("role", "status")
-        self._control_status.setWordWrap(True)
-        self._hold_status = QLabel("Przytrzymanie: —")
-        self._hold_status.setProperty("role", "secondary")
         for item in (self._context_label, self._effective_action_label, self._action_label):
             item.setTextFormat(Qt.TextFormat.PlainText)
-        diag_layout.addWidget(self._control_status)
-        diag_layout.addWidget(self._status_label)
-        diag_layout.addWidget(self._diagnostic_label)
-        diag_layout.addWidget(self._context_label)
-        diag_layout.addWidget(self._effective_action_label)
-        diag_layout.addWidget(self._hold_status)
-        diag_layout.addWidget(self._action_label)
-        diag_layout.addWidget(self._error_label)
-        diag_group.setLayout(diag_layout)
-
-        layout = QHBoxLayout()
-        self._error_label.setTextFormat(Qt.TextFormat.PlainText)
-        self._error_label.setProperty("role", "error")
         for item in (self._diagnostic_label, self._context_label, self._effective_action_label,
                      self._action_label, self._error_label):
             item.setWordWrap(True)
-        self._error_label.setMinimumHeight(36)
+        self._error_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._error_label.setProperty("role", "error")
         self._status_label.setProperty("role", "status")
         self._status_label.setWordWrap(True)
-        layout.setSpacing(16)
-        stage = QVBoxLayout()
-        heading = QLabel("Podgląd kamery")
-        heading.setProperty("role", "title")
-        camera_header = QHBoxLayout()
-        camera_header.addWidget(heading)
-        camera_header.addStretch()
+        self._status_label.setMargin(8)
+        self._control_status = QLabel("Kamera nieaktywna")
+        self._control_status.setProperty("role", "status")
+        self._control_status.setWordWrap(True)
+        self._control_status.setMargin(8)
+        self._hold_status = QLabel("Przytrzymanie: —")
+        self._hold_status.setProperty("role", "secondary")
 
         self._mirror_button = QPushButton("Lustro")
         self._mirror_button.setCheckable(True)
         self._mirror_button.setToolTip("Odbij obraz kamery w poziomie")
-
         self._rotate_button = QPushButton("Obrót 180°")
         self._rotate_button.setCheckable(True)
         self._rotate_button.setToolTip("Odwróć obraz kamery do góry nogami")
+        self._start_button.setText("Włącz kamerę")
+        self._start_button.setProperty("primary", True)
+        self._stop_button.hide()
 
-        camera_header.addWidget(self._mirror_button)
-        camera_header.addWidget(self._rotate_button)
-        stage.addLayout(camera_header)
-        stage.addWidget(self._camera_view, 1)
-        layout.addLayout(stage, 1)
+        profile_label = QLabel("Profil")
+        profile_label.setProperty("role", "secondary")
+        self._mode_combo.setMinimumWidth(240)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(profile_label)
+        top.addWidget(self._mode_combo)
+        top.addStretch()
+        top.addWidget(self._mirror_button)
+        top.addWidget(self._rotate_button)
+
+        viewport = QFrame()
+        viewport.setProperty("role", "viewport")
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(1, 1, 1, 1)
+        viewport_layout.addWidget(self._camera_view)
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        for button in (self._start_button, self._pause_button, self._live_toggle_button):
+            controls.addWidget(button, 1)
+        stage = QVBoxLayout()
+        stage.setSpacing(14)
+        stage.addLayout(top)
+        stage.addWidget(viewport, 1)
+        stage.addLayout(controls)
+
+        diag_group = QGroupBox("Stan rozpoznawania")
+        diag_layout = QVBoxLayout()
+        diag_layout.setSpacing(6)
+        for widget in (self._control_status, self._status_label, self._diagnostic_label,
+                       self._context_label, self._effective_action_label, self._hold_status,
+                       self._action_label, self._error_label):
+            diag_layout.addWidget(widget)
+        diag_group.setLayout(diag_layout)
+
         inspector = QWidget()
         inspector.setObjectName("TrainingInspector")
         side = QVBoxLayout(inspector)
-        side.addLayout(controls)
+        side.setContentsMargins(0, 0, 10, 0)
         side.addWidget(diag_group)
         side.addStretch()
         inspector_scroll = QScrollArea()
         inspector_scroll.setWidgetResizable(True)
-        inspector_scroll.setFixedWidth(352)
-        inspector_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inspector_scroll.setFixedWidth(420)
         inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inspector_scroll.setWidget(inspector)
+
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(28)
+        layout.addLayout(stage, 1)
         layout.addWidget(inspector_scroll)
-        tab.setLayout(layout)
         self._tabs.addTab(tab, "Podgląd i diagnostyka")
 
     def _build_bindings_tab(self) -> None:
@@ -4752,7 +5757,7 @@ class MainWindow(QMainWindow):
 
         top_bar = QHBoxLayout()
         top_bar.addWidget(QLabel("<b>Wybierz profil do edycji:</b>"))
-        self._profile_selector = QComboBox()
+        self._profile_selector = ComboBox()
         self._profile_selector.addItems(
             [
                 "Globalne (wszystkie aplikacje)",
@@ -4814,7 +5819,7 @@ class MainWindow(QMainWindow):
         camera_form = QFormLayout(camera_group)
         self._camera_fields = {}
         for key, title, low, high in (
-            ("index", "Numer kamery", self._camera_index.minimum(), self._camera_index.maximum()),
+            ("index", "Kamera", self._camera_index.minimum(), self._camera_index.maximum()),
             ("fps_limit", "Docelowa liczba klatek na sekundę", 5, 60),
             ("width", "Szerokość obrazu", 320, 3840),
             ("height", "Wysokość obrazu", 240, 2160),
@@ -4881,15 +5886,15 @@ class MainWindow(QMainWindow):
 
         safety_group = QGroupBox("Polityka bezpieczeństwa i wykonanie")
         safety_vbox = QVBoxLayout()
-        self._safety_enabled_check = QCheckBox("Włącz wykonywanie akcji (safety.enabled)")
+        self._safety_enabled_check = Toggle("Włącz wykonywanie akcji (safety.enabled)")
         self._safety_enabled_check.setChecked(self._config["safety"]["enabled"])
         safety_vbox.addWidget(self._safety_enabled_check)
 
-        self._dry_run_check = QCheckBox("Symulacja — rozpoznawaj gesty bez wykonywania akcji")
+        self._dry_run_check = Toggle("Symulacja — rozpoznawaj gesty bez wykonywania akcji")
         self._dry_run_check.setChecked(self._config["execution"]["dry_run"])
         safety_vbox.addWidget(self._dry_run_check)
 
-        self._sleep_check = QCheckBox("Zezwól na uśpienie komputera (safety.sleep_computer)")
+        self._sleep_check = Toggle("Zezwól na uśpienie komputera (safety.sleep_computer)")
         self._sleep_check.setChecked(self._config["safety"]["sleep_computer"])
         safety_vbox.addWidget(self._sleep_check)
         confirmation_hint = QLabel(
@@ -4902,7 +5907,7 @@ class MainWindow(QMainWindow):
         for action_id, spec in sorted(ACTION_CATALOG.items()):
             if not spec.destructive or not spec.implemented:
                 continue
-            checkbox = QCheckBox(action_name(action_id, grouped=True))
+            checkbox = Toggle(action_name(action_id, grouped=True))
             checkbox.setChecked(action_id in self._config["safety"]["confirmed_destructive"])
             checkbox.setToolTip("Dopuść tylko z osobnym potwierdzeniem przy każdym wykonaniu")
             safety_vbox.addWidget(checkbox)
@@ -5015,16 +6020,22 @@ class MainWindow(QMainWindow):
 
         for sig_id, _ in SIGNALS_CATALOG:
             title, description = GESTURES[sig_id]
-            box = QGroupBox(title)
+            box = QFrame()
+            box.setProperty("role", "binding")
             box_layout = QVBoxLayout()
+            box_layout.setContentsMargins(20, 18, 20, 18)
+            box_layout.setSpacing(10)
+            name_label = QLabel(title)
+            name_label.setProperty("role", "h3")
+            box_layout.addWidget(name_label)
             hint = QLabel(description)
             hint.setWordWrap(True)
             hint.setProperty("role", "secondary")
             box_layout.addWidget(hint)
             row1 = QHBoxLayout()
 
-            row1.addWidget(QLabel("Przypisana akcja:"))
-            combo = QComboBox()
+            row1.setSpacing(16)
+            combo = ComboBox()
             if is_global:
                 combo.addItem("(Dziedzicz z aktywnego profilu)", "inherit")
             combo.addItem("(Brak akcji — blokuj)", "none")
@@ -5053,7 +6064,7 @@ class MainWindow(QMainWindow):
             combo.setCurrentIndex(combo_idx)
             row1.addWidget(combo, 1)
 
-            allowed_check = QCheckBox("Zezwól na tę akcję")
+            allowed_check = Toggle("Zezwól na tę akcję")
             allowed_check.setChecked(
                 selected_action in allowed_set if selected_action != "none" else False
             )
@@ -5241,7 +6252,7 @@ class MainWindow(QMainWindow):
         self._config["execution"]["dry_run"] = True
         self._sync_execution_controls()
         self._pause_button.setText("Włącz sterowanie gestami")
-        self._workspace.navigate(1)
+        self._workspace.navigate(0)
         self._error_label.setText(
             "Włączono symulację. Aplikacja nie wykona żadnej akcji. "
             "Kliknij „Włącz sterowanie gestami”, potem pokaż gest."
@@ -5357,7 +6368,7 @@ class MainWindow(QMainWindow):
         try:
             provider = MediaPipeHandProvider(default_model_path())
         except (OSError, ValueError) as exc:
-            self._error_label.setText(str(exc))
+            self._error_label.set_timed(str(exc), 10000)
             self._status_label.setText("Nie można uruchomić detekcji dłoni.")
             return
         self._failed = False
@@ -5404,7 +6415,7 @@ class MainWindow(QMainWindow):
             self._start_button.setEnabled(True)
             self._stop_button.setEnabled(False)
             self._camera_index.setEnabled(True)
-            self._error_label.setText(str(exc))
+            self._error_label.set_timed(str(exc), 10000)
 
     def _toggle_actions_pause(self) -> None:
         if self._demo:
@@ -5452,6 +6463,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_actions(self) -> None:
         self._workspace.refresh_dashboard()
+        self._sync_camera_button()
         running = self._worker is not None and self._runtime.is_running
         paused = self._runtime.safety.paused
         simulation = self._runtime.executor.dry_run
@@ -5467,10 +6479,6 @@ class MainWindow(QMainWindow):
             state = "Sterowanie gestami włączone" if active else "Sterowanie gestami wyłączone"
             button = "Wyłącz sterowanie gestami" if active else "Włącz sterowanie gestami"
 
-        self._workspace.source.setText(
-            "Źródło: demo na żywo" if self._demo else
-            "Źródło: sesja kamery" if self._worker is not None else "Źródło: kamera nieaktywna"
-        )
         self._pause_button.setEnabled(running and not self._demo)
         self._pause_button.setText(button)
         if self._pause_button.property("controlActive") != active:
@@ -5496,7 +6504,7 @@ class MainWindow(QMainWindow):
         self._action_label.setText(
             "Ostatni wynik: —" if outcome is None else
             f"Ostatni wynik: {action_name(outcome.action_id)}\n"
-            f"{format_reason_pl(outcome.reason, outcome.action_id)}"
+            f"{self._timed_reason('last', format_reason_pl(outcome.reason, outcome.action_id), 10 if outcome.reason.startswith('handler_error') else 5)}"
         )
         diag = self._runtime.diagnostics() if running and not self._demo else None
         if diag is None:
@@ -5514,7 +6522,7 @@ class MainWindow(QMainWindow):
             if pending:
                 status = f"Oczekuje na potwierdzenie: {action_name(pending[0])}"
             self._effective_action_label.setText(
-                f"Przypisana akcja: {action_name(action)}\n{status}"
+                f"Przypisana akcja: {action_name(action)}\n{self._timed_reason('effective', status, 5)}"
             )
             required = diag.get("required_hold_ms", 700)
             stable = min(max(0, diag.get("stable_ms", 0)), required)
@@ -5523,6 +6531,34 @@ class MainWindow(QMainWindow):
 
         if self._closing and self._worker is None and not self._runtime.is_running:
             self.close()
+
+    def _timed_reason(self, key, text, seconds):
+        state = self.__dict__.setdefault("_timed_state", {})
+        now = time.monotonic()
+        previous = state.get(key)
+        if previous is None or previous[0] != text:
+            previous = (text, now)
+            state[key] = previous
+        return text if now - previous[1] < seconds else ""
+
+    def _toggle_camera(self) -> None:
+        if self._worker is not None:
+            self._stop_analysis()
+        else:
+            self._start_analysis()
+
+    def _sync_camera_button(self) -> None:
+        running = self._worker is not None
+        stopping = running and not self._stop_button.isEnabled()
+        text = "Zatrzymywanie…" if stopping else "Wyłącz kamerę" if running else "Włącz kamerę"
+        if self._start_button.text() != text:
+            self._start_button.setText(text)
+        self._start_button.setEnabled(not stopping)
+        primary = not running
+        if self._start_button.property("primary") != primary:
+            self._start_button.setProperty("primary", primary)
+            self._start_button.style().unpolish(self._start_button)
+            self._start_button.style().polish(self._start_button)
 
     def _stop_analysis(self) -> None:
         self._runtime.stop()
@@ -5590,7 +6626,7 @@ class MainWindow(QMainWindow):
         self._pause_button.setText("Włącz sterowanie gestami")
         self._failed = True
         self._status_label.setText("Błąd kamery lub detekcji dłoni.")
-        self._error_label.setText(message)
+        self._error_label.set_timed(message, 10000)
         if self._worker is not None:
             self._worker.stop()
 
@@ -5642,6 +6678,7 @@ class MainWindow(QMainWindow):
 ========== PLIK: src\gesture_assistant\ui\theme.py ==========
 from src.gesture_assistant.domain.enums import QualityStatus
 from src.gesture_assistant.ui import tokens as t
+from src.gesture_assistant.ui.widgets import chevron_paths, mix
 
 MAIN_WINDOW_TITLE = "GestureAssistant"
 STATUS_TEXTS = {
@@ -5662,88 +6699,386 @@ MISSING_MODEL_TEXT = "Brak modelu MediaPipe.\nPobierz model zgodnie z instrukcj�
 
 
 def get_stylesheet() -> str:
-    return f"""
-    QMainWindow, QWidget#Workspace, QWidget#TrainingInspector, QScrollArea {{
-        background: {t.BACKGROUND};
-    }}
-    QLabel, QCheckBox, QGroupBox {{ color: {t.TEXT}; }}
-    QLabel[role="title"] {{ font-size: 26px; font-weight: 700; }}
-        QLabel[role="brand"] {{
-        color: {t.ACCENT};
-        font-size: 20px;
-        font-weight: 700;
-    }}
-    QLabel[role="secondary"] {{ color: {t.SECONDARY}; }}
+    icons = chevron_paths(t.SECONDARY)
+    down = f'image: url("{icons["down"]}"); width: 12px; height: 12px;' if icons else ""
+    up = f'image: url("{icons["up"]}"); width: 9px; height: 9px;' if icons else ""
+    small_down = down.replace("12px", "9px")
+    wash = mix(t.SURFACE, t.ACCENT, 0.09)
+    wash_strong = mix(t.SURFACE, t.ACCENT, 0.17)
+    pink_wash = mix(t.SURFACE, t.MAGENTA, 0.14)
+    hover = mix(t.RAISED, t.TEXT, 0.06)
+    soft = mix(t.BORDER, t.BACKGROUND, 0.35)
+    dim = mix(t.BORDER, t.ACCENT, 0.55)
+    return f'''
+    * {{ outline: 0; }}
+    QMainWindow, QWidget#Workspace {{ background: {t.BACKGROUND}; }}
+    QWidget#TrainingInspector, QScrollArea {{ background: transparent; border: 0; }}
+    QLabel, QCheckBox {{ color: {t.TEXT}; background: transparent; }}
+    QLabel[role="title"] {{ font-size: 22px; font-weight: 600; }}
+    QLabel[role="h3"] {{ font-size: 14px; font-weight: 600; }}
+    QLabel[role="brand"] {{ font-size: 15px; font-weight: 700; }}
+    QLabel[role="secondary"], QLabel[role="caption"] {{ color: {t.SECONDARY}; }}
+    QLabel[role="caption"] {{ font-size: 12px; }}
     QLabel[role="error"] {{ color: {t.ERROR}; }}
-    QLabel[role="status"] {{ background: {t.RAISED}; color: {t.ACCENT};
-        padding: 8px; border-radius: 8px; }}
-    QFrame[role="card"], QGroupBox {{ background: {t.SURFACE};
-        border: 1px solid {t.BORDER}; border-radius: {t.RADIUS}px; }}
-    QGroupBox {{ margin-top: 16px; padding: 12px; }}
-    QGroupBox::title {{ subcontrol-origin: margin; left: 12px; }}
-    QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QListWidget {{
-        background: {t.RAISED}; color: {t.TEXT}; border: 2px solid {t.BORDER};
-        border-radius: 10px; padding: 6px 10px; }}
-    QPushButton[nav="true"] {{ text-align: left; padding: 10px 12px; }}
-    QPushButton[nav="true"]:checked {{ background: {t.RAISED}; color: {t.MAGENTA};
-        border-color: {t.MAGENTA}; }}
-    QPushButton[primary="true"] {{ background: {t.ACCENT}; color: {t.ON_ACCENT}; }}
-    QPushButton[controlActive="true"] {{
-        background: {t.ACCENT}; color: {t.ON_ACCENT}; border-color: {t.ACCENT};
-    }}
-    QPushButton:hover {{ border-color: {t.SECONDARY}; }}
-    QPushButton:pressed {{ border-color: {t.ACCENT}; }}
-    QPushButton:disabled, QPushButton[primary="true"]:disabled {{
-        background: {t.SURFACE}; color: {t.SECONDARY}; border-color: {t.BORDER}; }}
-    QPushButton:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
-    QLineEdit:focus, QListWidget:focus, QCheckBox:focus {{ border: 2px solid {t.MAGENTA}; }}
-    QListWidget::item:selected {{ background: {t.ACCENT}; color: {t.ON_ACCENT}; }}
-    QComboBox QAbstractItemView {{ background: {t.RAISED}; color: {t.TEXT};
+    QLabel[role="status"] {{ background: {wash}; color: {t.ACCENT}; border-radius: 10px; }}
+    QLabel[role="pill"] {{ color: {t.ACCENT}; background: {wash}; border: 1px solid {dim};
+        border-radius: 13px; padding: 4px 14px; }}
+
+    QFrame#Header {{ background: {t.BACKGROUND}; border: 0; border-bottom: 1px solid {soft};
+        border-radius: 0; }}
+    QFrame#Segment {{ background: transparent; border: 0; }}
+    QFrame[role="panel"] {{ background: {t.SURFACE}; border: 1px solid {soft}; border-radius: 14px; }}
+    QFrame[role="viewport"] {{ background: {t.FIELD}; border: 1px solid {soft}; border-radius: 14px; }}
+    QFrame[role="rail"] {{ background: transparent; border: 0; }}
+    QFrame[role="binding"] {{ background: {t.SURFACE}; border: 1px solid {soft}; border-radius: 14px; }}
+    QFrame[role="binding"]:hover {{ border-color: {dim}; }}
+
+    QGroupBox {{ background: {t.SURFACE}; color: {t.TEXT}; border: 1px solid {soft};
+        border-radius: 14px; margin-top: 30px; padding: 24px 18px 16px 18px; }}
+    QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 14px;
+        padding: 5px 14px; background: {wash_strong}; color: {t.ACCENT}; border-radius: 12px; }}
+
+    QPushButton {{ background: transparent; color: {t.TEXT}; border: 1px solid {t.BORDER};
+        border-radius: 17px; padding: 8px 18px; }}
+    QPushButton:hover {{ background: {hover}; border-color: {t.MAGENTA}; }}
+    QPushButton:pressed {{ background: {t.FIELD}; }}
+    QPushButton:checked {{ border-color: {t.ACCENT}; color: {t.ACCENT}; background: {wash}; }}
+    QPushButton:disabled {{ color: {mix(t.SECONDARY, t.BACKGROUND, 0.45)};
+        border-color: {mix(t.BORDER, t.BACKGROUND, 0.4)}; background: transparent; }}
+    QPushButton[primary="true"], QPushButton[controlActive="true"] {{
+        background: {t.ACCENT}; color: {t.ON_ACCENT}; border: 1px solid {t.ACCENT}; }}
+    QPushButton[primary="true"]:hover, QPushButton[controlActive="true"]:hover {{
+        background: {mix(t.ACCENT, "#FFFFFF", 0.18)}; border-color: {mix(t.ACCENT, "#FFFFFF", 0.18)}; }}
+    QPushButton[primary="true"]:disabled {{ background: {mix(t.ACCENT, t.BACKGROUND, 0.75)};
+        color: {mix(t.ON_ACCENT, t.BACKGROUND, 0.3)}; border-color: transparent; }}
+    QPushButton[nav="seg"] {{ background: transparent; border: 0; border-bottom: 2px solid transparent;
+        border-radius: 0; padding: 12px 15px; color: {t.SECONDARY}; }}
+    QPushButton[nav="seg"]:hover {{ color: {t.TEXT}; background: transparent; }}
+    QPushButton[nav="seg"]:checked {{ color: {t.ACCENT}; border-bottom: 2px solid {t.ACCENT};
+        background: transparent; }}
+    QPushButton[nav="side"] {{ background: transparent; border: 0; border-radius: 12px;
+        text-align: left; padding: 11px 16px; color: {t.SECONDARY}; }}
+    QPushButton[nav="side"]:hover {{ color: {t.TEXT}; background: {hover}; }}
+    QPushButton[nav="side"]:checked {{ color: {t.ACCENT}; background: {wash_strong}; }}
+    QPushButton[ghost="true"] {{ border: 0; color: {t.SECONDARY}; padding: 8px 12px; }}
+    QPushButton[ghost="true"]:hover {{ color: {t.MAGENTA}; background: transparent; }}
+    QPushButton:focus {{ border-color: {t.MAGENTA}; }}
+    QPushButton[tile="true"] {{ text-align: left; background: {t.SURFACE}; border: 1px solid {soft};
+        border-radius: 14px; padding: 14px 18px; }}
+    QPushButton[tile="true"]:hover {{ background: {hover}; border-color: {t.MAGENTA}; }}
+    QPushButton[tile="true"][ready="true"] {{ background: {wash}; border-color: {dim}; }}
+    QPushButton[slot] {{ min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px;
+        padding: 0; border-radius: 19px; border: 1px solid {t.BORDER}; color: {t.SECONDARY}; }}
+    QPushButton[slot="full"] {{ background: {t.ACCENT}; color: {t.ON_ACCENT}; border-color: {t.ACCENT}; }}
+    QPushButton[slot="selected"] {{ background: {t.MAGENTA}; color: {t.ON_ACCENT}; border-color: {t.MAGENTA}; }}
+
+    QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {{
+        background: {t.FIELD}; color: {t.TEXT}; border: 1px solid {t.BORDER};
+        border-radius: 10px; padding: 8px 12px; min-height: 22px;
         selection-background-color: {t.ACCENT}; selection-color: {t.ON_ACCENT}; }}
-    QTabWidget#SettingsTabs::pane {{ border: 1px solid {t.BORDER}; background: {t.SURFACE}; }}
-    QTabWidget#SettingsTabs QTabBar::tab {{ background: {t.RAISED}; color: {t.SECONDARY};
-        margin-right: 4px; padding: 9px 12px; border-bottom: 2px solid transparent; }}
-    QTabWidget#SettingsTabs QTabBar::tab:selected {{ color: {t.TEXT};
-        background: {t.SURFACE}; border-bottom-color: {t.ACCENT}; }}
-    QTabWidget#SettingsTabs QTabBar::tab:focus {{ border-bottom-color: {t.MAGENTA}; }}
-    QScrollArea {{ border: 0; }}
-    """
+    QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover {{ border-color: {dim}; }}
+    QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus, QComboBox:on {{
+        border: 1px solid {t.ACCENT}; }}
+    QComboBox {{ padding-right: 36px; combobox-popup: 0; }}
+    QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
+        width: 32px; border: 0; background: transparent; }}
+    QComboBox::down-arrow {{ {down} }}
+    QComboBox QAbstractItemView {{ background: {t.SURFACE}; color: {t.TEXT};
+        border: 1px solid {t.BORDER}; border-radius: 10px; padding: 6px;
+        selection-background-color: {wash_strong}; selection-color: {t.ACCENT}; }}
+    QComboBox QAbstractItemView::item {{ min-height: 32px; padding: 0 10px; border-radius: 8px; }}
+    QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button,
+    QDoubleSpinBox::down-button {{ width: 22px; border: 0; background: transparent; }}
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ {up} }}
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ {small_down} }}
+
+    QListWidget {{ background: {t.SURFACE}; color: {t.TEXT}; border: 1px solid {soft};
+        border-radius: 14px; padding: 8px; }}
+    QListWidget::item {{ padding: 12px 14px; border: 0; border-radius: 10px; }}
+    QListWidget::item:hover {{ background: {hover}; }}
+    QListWidget::item:selected {{ background: {pink_wash}; color: {t.TEXT}; }}
+
+    QTabWidget::pane {{ border: 0; background: transparent; }}
+    QTabBar::tab {{ background: transparent; color: {t.SECONDARY}; padding: 9px 14px;
+        border: 0; border-bottom: 2px solid transparent; }}
+    QTabBar::tab:selected {{ color: {t.ACCENT}; border-bottom-color: {t.ACCENT}; }}
+
+    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+    QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+    QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{ background: {t.BORDER};
+        border-radius: 3px; min-height: 36px; min-width: 36px; }}
+    QScrollBar::handle:hover {{ background: {t.SECONDARY}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+
+    QDialog, QMessageBox {{ background: {t.SURFACE}; }}
+    QStatusBar {{ background: {t.BACKGROUND}; color: {t.SECONDARY}; border-top: 1px solid {soft}; }}
+    QMenu {{ background: {t.SURFACE}; color: {t.TEXT}; border: 1px solid {t.BORDER};
+        border-radius: 10px; padding: 6px; }}
+    QMenu::item {{ padding: 8px 18px; border-radius: 8px; }}
+    QMenu::item:selected {{ background: {wash_strong}; color: {t.ACCENT}; }}
+    QToolTip {{ background: {t.RAISED}; color: {t.TEXT}; border: 1px solid {t.BORDER}; padding: 6px; }}
+    '''
 
 ========== KONIEC PLIKU ==========
 
 ========== PLIK: src\gesture_assistant\ui\tokens.py ==========
-DARK = dict(BACKGROUND="#090A0C", SURFACE="#131518", RAISED="#1C1F23",
-            BORDER="#343A42", TEXT="#F4F6F8", SECONDARY="#B5BEC8",
-            ACCENT="#A6FF00", MAGENTA="#FF47DD", WARNING="#FFC568", ERROR="#FF8585")
-LIGHT = dict(BACKGROUND="#F3F5F7", SURFACE="#FFFFFF", RAISED="#E8EDF0",
-             BORDER="#AAB5BE", TEXT="#17212A", SECONDARY="#485865",
-             ACCENT="#216B32", MAGENTA="#992079", WARNING="#754800", ERROR="#A62438")
-SPACE = 8
+DARK = dict(
+    BACKGROUND="#0B0E0D", SURFACE="#121614", RAISED="#1A201D", FIELD="#080A09",
+    BORDER="#2A3430", TEXT="#E9F0EC", SECONDARY="#92A59B",
+    ACCENT="#52E6A0", MAGENTA="#FF74B8", WARNING="#E9D26A", ERROR="#FF7A7A",
+)
+SPACE = 12
 RADIUS = 14
-ON_ACCENT = DARK["BACKGROUND"]
+ON_ACCENT = "#05110B"
 globals().update(DARK)
+
+========== KONIEC PLIKU ==========
+
+========== PLIK: src\gesture_assistant\ui\widgets.py ==========
+import tempfile
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation,
+    QTimer,
+)
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QGraphicsOpacityEffect, QSizePolicy, QStackedWidget, QLabel,
+)
+
+from src.gesture_assistant.ui import tokens
+
+
+def mix(first, second, amount):
+    a, b = QColor(first), QColor(second)
+    channels = (
+        round(a.red() + (b.red() - a.red()) * amount),
+        round(a.green() + (b.green() - a.green()) * amount),
+        round(a.blue() + (b.blue() - a.blue()) * amount),
+    )
+    return "#{:02X}{:02X}{:02X}".format(*channels)
+
+
+def chevron_paths(color):
+    folder = Path(tempfile.gettempdir()) / "GestureAssistantUi"
+    result = {}
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        shapes = (("down", ((6, 9), (12, 15), (18, 9))), ("up", ((6, 15), (12, 9), (18, 15))))
+        for name, points in shapes:
+            path = folder / f"chevron2_{name}_{color.lstrip('#')}.png"
+            if not path.exists():
+                pixmap = QPixmap(24, 24)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                pen = QPen(QColor(color), 2)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.drawPolyline([QPointF(x, y) for x, y in points])
+                painter.end()
+                if not pixmap.save(str(path), "PNG"):
+                    return {}
+            result[name] = path.as_posix()
+    except OSError:
+        return {}
+    return result
+
+
+class ComboBox(QComboBox):
+    '''Lista zmienia wartość tylko po rozwinięciu; kółko przewija stronę.'''
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMaxVisibleItems(12)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.currentIndexChanged.connect(lambda _index: self.setToolTip(self.currentText()))
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+    def showPopup(self):
+        metrics = self.fontMetrics()
+        widest = max((metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+        self.view().setMinimumWidth(max(self.width(), widest + 64))
+        super().showPopup()
+
+
+class Toggle(QCheckBox):
+    '''Przełącznik z animacją i zawijaniem tekstu; API takie samo jak QCheckBox.'''
+
+    TEXT_LEFT = 54
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self._position = 0.0
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(150)
+        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._animation.valueChanged.connect(self._set_position)
+        self.toggled.connect(self._animate)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(policy)
+
+    def _set_position(self, value):
+        self._position = float(value)
+        self.update()
+
+    def _animate(self, checked):
+        target = 1.0 if checked else 0.0
+        self._animation.stop()
+        if not self.isVisible():
+            self._set_position(target)
+            return
+        self._animation.setStartValue(self._position)
+        self._animation.setEndValue(target)
+        self._animation.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._set_position(1.0 if self.isChecked() else 0.0)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def hasHeightForWidth(self):
+        return bool(self.text())
+
+    def heightForWidth(self, width):
+        if not self.text():
+            return 28
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap)
+        rect = self.fontMetrics().boundingRect(
+            0, 0, max(40, width - self.TEXT_LEFT), 10000, flags, self.text()
+        )
+        return max(28, rect.height() + 12)
+
+    def sizeHint(self):
+        width = self.TEXT_LEFT + self.fontMetrics().horizontalAdvance(self.text()) + 8
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        words = self.text().split() or [""]
+        longest = max(self.fontMetrics().horizontalAdvance(word) for word in words)
+        return QSize(self.TEXT_LEFT + longest + 8, 28)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        enabled = self.isEnabled()
+        edge = QColor(mix(tokens.BORDER, tokens.ACCENT, self._position))
+        fill = QColor(mix(tokens.FIELD, tokens.ACCENT, self._position))
+        knob = QColor(mix(tokens.SECONDARY, tokens.ON_ACCENT, self._position))
+        if not enabled:
+            for color in (edge, fill, knob):
+                color.setAlphaF(0.4)
+        top = 4
+        rect = QRectF(1.5, top + 0.5, 37, 19)
+        painter.setPen(QPen(edge, 1.5))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(rect, 9.5, 9.5)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(knob)
+        painter.drawEllipse(QRectF(5 + 18 * self._position, top + 4, 12, 12))
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(tokens.MAGENTA), 1.5))
+            painter.drawRoundedRect(rect.adjusted(-2.5, -2.5, 2.5, 2.5), 12, 12)
+        if self.text():
+            painter.setPen(QColor(tokens.TEXT if enabled else tokens.SECONDARY))
+            painter.drawText(
+                QRectF(self.TEXT_LEFT, 0, self.width() - self.TEXT_LEFT, self.height()),
+                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap),
+                self.text(),
+            )
+
+
+class FadeStack(QStackedWidget):
+    '''Stos stron z krótkim pojawianiem się nowej strony.'''
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._animation = None
+        self._target = None
+
+    def _finish(self):
+        if self._target is not None:
+            self._target.setGraphicsEffect(None)
+        self._animation = None
+        self._target = None
+
+    def setCurrentIndex(self, index):
+        if index == self.currentIndex() or not self.isVisible():
+            super().setCurrentIndex(index)
+            return
+        if self._animation is not None:
+            self._animation.stop()
+            self._finish()
+        super().setCurrentIndex(index)
+        page = self.currentWidget()
+        if page is None:
+            return
+        effect = QGraphicsOpacityEffect(page)
+        effect.setOpacity(0.0)
+        page.setGraphicsEffect(effect)
+        animation = QPropertyAnimation(effect, b"opacity", self)
+        animation.setDuration(180)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.finished.connect(self._finish)
+        self._animation, self._target = animation, page
+        animation.start()
+
+
+class ExpiringLabel(QLabel):
+    '''Komunikat, który sam znika: domyślnie po 5 s, błędy po 10 s.'''
+
+    def __init__(self, text="", parent=None):
+        super().__init__("", parent)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._expire)
+        self.set_timed(text, 5000)
+
+    def _expire(self):
+        super().setText("")
+
+    def set_timed(self, text, milliseconds):
+        super().setText(text)
+        self._timer.stop()
+        if text:
+            self._timer.start(milliseconds)
+
+    def setText(self, text):
+        self.set_timed(text, 5000)
 
 ========== KONIEC PLIKU ==========
 
 ========== PLIK: src\gesture_assistant\ui\workspace.py ==========
 import csv
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
-    QGridLayout, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPushButton, QScrollArea,
-    QCheckBox, QLineEdit, QSpinBox, QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from src.gesture_assistant.ui import tokens
 from src.gesture_assistant.ui.appearance import AppearancePage
 from src.gesture_assistant.ui.calibration import CalibrationPage
 from src.gesture_assistant.ui.display_names import PROFILES, action_name
-
-from copy import deepcopy
+from src.gesture_assistant.ui.widgets import ComboBox, FadeStack, Toggle
 
 
 def label(text, role="secondary"):
@@ -5754,11 +7089,11 @@ def label(text, role="secondary"):
     return widget
 
 
-def card():
+def panel():
     frame = QFrame()
-    frame.setProperty("role", "card")
+    frame.setProperty("role", "panel")
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setContentsMargins(22, 20, 22, 20)
     layout.setSpacing(tokens.SPACE)
     return frame, layout
 
@@ -5766,8 +7101,22 @@ def card():
 def scroll(widget):
     area = QScrollArea()
     area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
     area.setWidget(widget)
     return area
+
+
+def section(title, subtitle, body):
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    layout.addWidget(label(title, "title"))
+    layout.addWidget(label(subtitle))
+    layout.addSpacing(16)
+    layout.addWidget(body, 1)
+    body.show()
+    return page
 
 
 def app_icon():
@@ -5790,84 +7139,42 @@ def app_icon():
 
 
 class Workspace(QWidget):
+    PAGES = ("Sterowanie", "Historia", "Ustawienia", "Kalibracja")
+
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        window.setMinimumSize(1260, 720)
         preview, bindings, parameters = (window._tabs.widget(i) for i in range(3))
         while window._tabs.count():
             window._tabs.removeTab(0)
         self.setObjectName("Workspace")
-        layout = QHBoxLayout(self)
-        sidebar, nav = card()
-        sidebar.setFixedWidth(216)
-        layout.setSpacing(16)
-        brand = label("Gesture Assistant", "brand")
-        brand.setWordWrap(True)
-        nav.addWidget(brand)
-        self.pages = QStackedWidget()
-        self.nav = []
-        for index, text in enumerate(("Start", "Podgląd i sterowanie", "Historia", "Ustawienia", "Kalibracja gestów")):
-            button = QPushButton(text)
-            button.setCheckable(True)
-            button.setProperty("nav", True)
-            button.clicked.connect(lambda checked=False, i=index: self.navigate(i))
-            nav.addWidget(button)
-            self.nav.append(button)
-        nav.addStretch()
-        self.source = label("Źródło: kamera nieaktywna")
-        nav.addWidget(self.source)
+        self._state_text = ""
+        icon = app_icon()
+        window.setWindowIcon(icon)
 
-        help_button = QPushButton("Pomoc")
-        help_button.clicked.connect(self.help)
-        nav.addWidget(help_button)
-        layout.addWidget(sidebar)
-        layout.addWidget(self.pages, 1)
-        self.pages.addWidget(self._build_dashboard())
-        self.pages.addWidget(scroll(preview))
-        history, panel = card()
-        panel.addWidget(label("Historia sesji", "title"))
-        self.filter = QComboBox()
-        self.filter.addItems(("Wszystkie wyniki", "Wykonane", "Symulacje", "Odmowy i błędy"))
-        self.filter.currentIndexChanged.connect(self.refresh_history)
-        panel.addWidget(self.filter)
-        self.rows = QListWidget()
-        self.rows.currentRowChanged.connect(self.details)
-        panel.addWidget(self.rows, 1)
-        self.detail = label("Brak zapisanych wyników w tej sesji.")
-        panel.addWidget(self.detail)
-        controls = QHBoxLayout()
-        self.export_button = QPushButton("Eksportuj widoczne do CSV")
-        self.export_button.clicked.connect(self.export)
-        controls.addWidget(self.export_button)
-        self.clear_button = QPushButton("Usuń historię sesji")
-        self.clear_button.clicked.connect(self.clear)
-        controls.addWidget(self.clear_button)
-        panel.addLayout(controls)
-        self.pages.addWidget(history)
-        self.settings_tabs = QTabWidget()
-        self.settings_tabs.setObjectName("SettingsTabs")
-        self.settings_tabs.setDocumentMode(True)
-        self.settings_tabs.tabBar().setUsesScrollButtons(True)
-        self.settings_tabs.tabBar().setExpanding(False)
-        self.settings_tabs.addTab(bindings, "Profile akcji")
-        self.settings_tabs.addTab(parameters, "Gesty i ruchy")
-        self.settings_tabs.addTab(self._build_camera_settings(), "Kamera")
-        self.settings_tabs.addTab(self._build_confirmation_settings(),
-                                 "Potwierdzenie akcji i bezpieczeństwo")
-        container, options = card()
-        options.addWidget(label("Ustawienia", "title"))
-        self.settings_tabs.addTab(self._build_screenshot_settings(), "Zrzuty ekranu")
-        self.settings_tabs.addTab(scroll(AppearancePage(window)), "Wygląd")
-        options.addWidget(self.settings_tabs, 1)
-        self.pages.addWidget(container)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header(icon))
+
+        self.pages = FadeStack()
+        self.pages.addWidget(preview)
+        self.pages.addWidget(self._build_history())
+        self.pages.addWidget(self._build_settings(bindings, parameters))
         self.calibration = CalibrationPage(window)
         self.pages.addWidget(scroll(self.calibration))
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(32, 18, 32, 18)
+        body_layout.addWidget(self.pages)
+        root.addWidget(body, 1)
+
         self.visible_records = []
         self.navigate(0)
         self.refresh_history()
+        self.refresh_dashboard()
         self.tray = None
-        icon = app_icon()
-        window.setWindowIcon(icon)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(icon, window)
             self.tray.setToolTip("GestureAssistant")
@@ -5879,101 +7186,148 @@ class Workspace(QWidget):
             self.tray.activated.connect(self.activate_tray)
             self.tray.show()
 
-    def _build_dashboard(self):
+    def _build_header(self, icon):
+        header = QFrame()
+        header.setObjectName("Header")
+        header.setFixedHeight(74)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(32, 0, 32, 0)
+        layout.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(icon.pixmap(28, 28))
+        logo.setFixedSize(30, 30)
+        layout.addWidget(logo)
+        brand = label("Gesture Assistant", "brand")
+        brand.setWordWrap(False)
+        layout.addWidget(brand)
+        layout.addStretch(1)
+        segment = QFrame()
+        segment.setObjectName("Segment")
+        segment_layout = QHBoxLayout(segment)
+        segment_layout.setContentsMargins(0, 0, 0, 0)
+        segment_layout.setSpacing(6)
+        self.nav = []
+        for index, text in enumerate(self.PAGES):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.setProperty("nav", "seg")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, i=index: self.navigate(i))
+            segment_layout.addWidget(button)
+            self.nav.append(button)
+        layout.addWidget(segment)
+        layout.addStretch(1)
+        self.state_pill = QLabel("")
+        self.state_pill.setProperty("role", "pill")
+        layout.addWidget(self.state_pill)
+        help_button = QPushButton("Pomoc")
+        help_button.setProperty("ghost", True)
+        help_button.clicked.connect(self.help)
+        layout.addWidget(help_button)
+        return header
+
+    def _build_history(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        hero, content = card()
-        content.addWidget(label("PANEL STARTOWY"))
-        content.addWidget(label("Przygotuj sterowanie gestami", "title"))
-        self.dashboard_state = label("", "status")
-        content.addWidget(self.dashboard_state)
-        buttons = QHBoxLayout()
-        for title, handler, primary in (
-            ("Przygotuj kamerę", self.prepare, True),
-            ("Uruchom demo bez akcji", self.open_demo, False),
-        ):
-            button = QPushButton(title)
-            button.setProperty("primary", primary)
-            button.clicked.connect(handler)
-            buttons.addWidget(button)
-        buttons.addStretch()
-        content.addLayout(buttons)
-        layout.addWidget(hero)
-
-        profiles, content = card()
-        content.addWidget(label("Profil pracy", "title"))
-        content.addWidget(label("Wybierz profil bez uruchamiania kamery. "
-                                "Zmiana profilu nie włącza sterowania."))
-        descriptions = {
-            "Auto": "Dobiera profil do aktywnego okna.",
-            "Teams": "Mikrofon, kamera i spotkanie.",
-            "Browser": "Nawigacja, karty i strony internetowe.",
-            "Presentation": "Sterowanie pokazem slajdów.",
-            "Media": "Odtwarzanie, utwory i głośność.",
-            "System": "Dozwolone czynności systemowe.",
-        }
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        self.dashboard_profiles = {}
-        for index, (key, description) in enumerate(descriptions.items()):
-            frame, tile = card()
-            button = QPushButton(PROFILES[key])
-            button.setCheckable(True)
-            button.setProperty("nav", True)
-            button.clicked.connect(lambda checked=False, mode=key: self._choose_profile(mode))
-            tile.addWidget(button)
-            tile.addWidget(label(description))
-            tile.addStretch()
-            grid.addWidget(frame, index // 2, index % 2)
-            self.dashboard_profiles[key] = button
-        content.addLayout(grid)
-        layout.addWidget(profiles)
-
-        activity, content = card()
-        content.addWidget(label("Ostatnie wykonane akcje", "title"))
-        self.recent = label("Brak wykonanych akcji w tej sesji.")
+        top = QHBoxLayout()
+        top.addWidget(label("Historia sesji", "title"), 1)
+        self.filter = ComboBox()
+        self.filter.addItems(("Wszystkie wyniki", "Wykonane", "Symulacje", "Odmowy i błędy"))
+        self.filter.setMinimumWidth(220)
+        self.filter.currentIndexChanged.connect(self.refresh_history)
+        top.addWidget(self.filter)
+        layout.addLayout(top)
+        body = QHBoxLayout()
+        body.setSpacing(24)
+        self.rows = QListWidget()
+        self.rows.currentRowChanged.connect(self.details)
+        body.addWidget(self.rows, 1)
+        side, content = panel()
+        side.setFixedWidth(340)
+        content.addWidget(label("Szczegóły", "h3"))
+        self.detail = label("Brak zapisanych wyników w tej sesji.")
+        content.addWidget(self.detail)
+        self.recent = label("Brak wykonanych akcji w tej sesji.", "caption")
+        content.addStretch()
+        content.addWidget(label("Ostatnio wykonane", "h3"))
         content.addWidget(self.recent)
-        history = QPushButton("Otwórz historię sesji")
-        history.clicked.connect(lambda: self.navigate(2))
-        content.addWidget(history)
-        layout.addWidget(activity)
-        layout.addStretch()
-        return scroll(page)
+        self.export_button = QPushButton("Eksportuj widoczne do CSV")
+        self.export_button.clicked.connect(self.export)
+        self.clear_button = QPushButton("Usuń historię sesji")
+        self.clear_button.clicked.connect(self.clear)
+        content.addWidget(self.export_button)
+        content.addWidget(self.clear_button)
+        body.addWidget(side)
+        layout.addLayout(body, 1)
+        return page
 
-    def _choose_profile(self, mode):
-        if self.window._demo:
-            self.refresh_dashboard()
-            return
-        combo = self.window._mode_combo
-        if self.window._config["mode"] != mode:
-            self.window._on_mode_changed(mode)
-        previous = combo.blockSignals(True)
-        combo.setCurrentIndex(combo.findData(self.window._config["mode"]))
-        combo.blockSignals(previous)
-        self.refresh_dashboard()
+    def _build_settings(self, bindings, parameters):
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(32)
+        rail = QFrame()
+        rail.setProperty("role", "rail")
+        rail.setFixedWidth(236)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(0, 0, 14, 0)
+        rail_layout.setSpacing(4)
+        rail_layout.addWidget(label("Ustawienia", "title"))
+        rail_layout.addSpacing(14)
+        self.settings_pages = FadeStack()
+        self.settings_nav = []
+        items = (
+            ("Przypisania akcji", "Wybierz akcję dla każdego gestu i ruchu.", bindings),
+            ("Gesty i ruchy", "Czułość, czas przytrzymania i przerwy między akcjami.", parameters),
+            ("Kamera", "Urządzenie, liczba klatek i rozdzielczość.", self._build_camera_settings()),
+            ("Bezpieczeństwo", "Dopuszczenie akcji wrażliwych i tryb symulacji.",
+             self._build_confirmation_settings()),
+            ("Zrzuty ekranu", "Folder zapisu i kopiowanie do schowka.",
+             self._build_screenshot_settings()),
+            ("Wygląd", "Kolory akcentu zapisane dla tego użytkownika.",
+             scroll(AppearancePage(self.window))),
+        )
+        for index, (title, subtitle, body) in enumerate(items):
+            button = QPushButton(title)
+            button.setCheckable(True)
+            button.setProperty("nav", "side")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, i=index: self.show_settings(i))
+            rail_layout.addWidget(button)
+            self.settings_nav.append(button)
+            self.settings_pages.addWidget(section(title, subtitle, body))
+        rail_layout.addStretch()
+        layout.addWidget(rail)
+        layout.addWidget(self.settings_pages, 1)
+        self.show_settings(0)
+        return page
+
+    def show_settings(self, index):
+        self.settings_pages.setCurrentIndex(index)
+        for i, button in enumerate(self.settings_nav):
+            button.setChecked(i == index)
 
     def refresh_dashboard(self):
-        if self.pages.currentIndex() != 0:
-            return
-        config = self.window._config
-        mode = config["mode"]
-        if self.window._demo:
+        window = self.window
+        mode = window._config["mode"]
+        if window._demo:
             state = "Demo · tylko podgląd"
-        elif self.window._worker is None:
+        elif window._worker is None:
             state = "Kamera nieaktywna"
-        elif not self.window._runtime.is_running:
+        elif not window._runtime.is_running:
             state = "Konsument akcji nieaktywny"
-        elif self.window._runtime.safety.paused:
+        elif window._runtime.safety.paused:
             state = "Akcje wstrzymane"
-        elif self.window._runtime.executor.dry_run:
+        elif window._runtime.executor.dry_run:
             state = "Symulacja włączona"
         else:
             state = "Sterowanie włączone"
-        self.dashboard_state.setText(f"{PROFILES.get(mode, mode)}  ·  {state}")
-        for key, button in self.dashboard_profiles.items():
-            button.setChecked(key == mode)
-            button.setEnabled(not self.window._demo)
+        text = f"{PROFILES.get(mode, mode)}  ·  {state}"
+        if text != self._state_text:
+            self._state_text = text
+            self.state_pill.setText(text)
 
     def show_window(self):
         self.window.showNormal()
@@ -5985,61 +7339,32 @@ class Workspace(QWidget):
             self.show_window()
 
     def help(self):
-        QMessageBox.information(self, "Pomoc", "Trening korzysta z prawdziwej kamery. "
+        QMessageBox.information(self, "Pomoc", "Podgląd korzysta z prawdziwej kamery. "
                                 "Demo nie wykonuje akcji. Do sterowania inną aplikacją "
                                 "przełącz fokus na jej okno po wznowieniu akcji.")
 
     def navigate(self, index):
+        if index != 3:
+            self.calibration.deactivate()
         self.pages.setCurrentIndex(index)
         for i, button in enumerate(self.nav):
             button.setChecked(i == index)
-        if index == 0:
-            self.refresh_dashboard()
-        if index in (0, 2):
+        if index == 1:
             self.refresh_history()
 
-    def prepare(self):
-        if self.window._worker is not None:
-            self.navigate(1)
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Przygotowanie sesji")
-        form = QFormLayout(dialog)
-        profile = QComboBox(dialog)
-        source = self.window._mode_combo
-        for index in range(source.count()):
-            profile.addItem(source.itemText(index))
-        profile.setCurrentIndex(source.currentIndex())
-        camera = QSpinBox(dialog)
-        camera.setRange(self.window._camera_index.minimum(), self.window._camera_index.maximum())
-        camera.setValue(self.window._camera_index.value())
-        form.addRow("Profil", profile)
-        form.addRow("Numer kamery", camera)
-        form.addRow(label("Otwórz podgląd i sprawdź, czy widać całą dłoń. Ocena jakości "
-                          "jest przybliżona. Akcje pozostaną wstrzymane do ręcznego wznowienia."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
-                                   QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Otwórz podgląd")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Wróć")
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            source.setCurrentIndex(profile.currentIndex())
-            self.window._camera_index.setValue(camera.value())
-            self.navigate(1)
-            self.window._start_analysis()
-
-
     def _build_camera_settings(self):
-        page, layout = card()
-        layout.addWidget(label("Kamera i wydajność", "title"))
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.window._camera_settings_group)
         note = label("")
         save = QPushButton("Zapisz ustawienia kamery")
         save.setProperty("primary", True)
         save.clicked.connect(lambda: self._save_camera_settings(note))
-        layout.addWidget(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
         layout.addWidget(note)
         layout.addStretch()
         return scroll(page)
@@ -6059,20 +7384,33 @@ class Workspace(QWidget):
 
     def _build_screenshot_settings(self):
         page = QWidget()
-        layout = QFormLayout(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._screen_settings = QSettings("GestureAssistant", "GestureAssistant")
         default = str(Path.home() / "GestureAssistant" / "Screenshots")
+        group = QGroupBox("Lokalizacja")
+        group_layout = QVBoxLayout(group)
+        group_layout.setSpacing(12)
         self._screen_folder = QLineEdit(self._screen_settings.value("screenshots/folder", default, type=str))
-        self._screen_clipboard = QCheckBox("Kopiuj obraz do schowka (Ctrl+V)")
-        self._screen_clipboard.setChecked(self._screen_settings.value("screenshots/clipboard", False, type=bool))
         browse = QPushButton("Wybierz folder…")
         browse.clicked.connect(self._choose_screenshot_folder)
+        path_row = QHBoxLayout()
+        path_row.addWidget(self._screen_folder, 1)
+        path_row.addWidget(browse)
+        group_layout.addWidget(label("Folder zapisu PNG", "caption"))
+        group_layout.addLayout(path_row)
+        self._screen_clipboard = Toggle("Kopiuj obraz do schowka (Ctrl+V)")
+        self._screen_clipboard.setChecked(self._screen_settings.value("screenshots/clipboard", False, type=bool))
+        group_layout.addWidget(self._screen_clipboard)
+        layout.addWidget(group)
         save = QPushButton("Zapisz ustawienia zrzutów")
+        save.setProperty("primary", True)
         save.clicked.connect(self._save_screenshot_settings)
-        layout.addRow("Folder zapisu PNG", self._screen_folder)
-        layout.addRow(browse)
-        layout.addRow(self._screen_clipboard)
-        layout.addRow(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addStretch()
         folder = Path(self._screen_folder.text().strip()).expanduser()
         if not folder.is_absolute():
             folder = Path(default)
@@ -6080,7 +7418,7 @@ class Workspace(QWidget):
         self.window.screenshot_backend.configure_screenshot(
             folder, self._screen_clipboard.isChecked(), self.window.winId()
         )
-        return page
+        return scroll(page)
 
     def _choose_screenshot_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Folder zapisu zrzutów", self._screen_folder.text())
@@ -6104,8 +7442,9 @@ class Workspace(QWidget):
         )
 
     def _build_confirmation_settings(self):
-        page, layout = card()
-        layout.addWidget(label("Potwierdzenie akcji i bezpieczeństwo", "title"))
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(label("Dopuszczenie akcji wrażliwej nie zastępuje przypisania gestu "
                                "ani jednorazowego potwierdzenia dwoma kciukami."))
         layout.addWidget(self.window._safety_settings_group)
@@ -6113,7 +7452,10 @@ class Workspace(QWidget):
         save = QPushButton("Zapisz ustawienia bezpieczeństwa")
         save.setProperty("primary", True)
         save.clicked.connect(self._save_confirmation_settings)
-        layout.addWidget(save)
+        row = QHBoxLayout()
+        row.addWidget(save)
+        row.addStretch()
+        layout.addLayout(row)
         layout.addWidget(self._confirmation_notice)
         layout.addStretch()
         return scroll(page)
@@ -6141,7 +7483,7 @@ class Workspace(QWidget):
             QMessageBox.information(self, "Demo", "Najpierw zakończ bieżącą sesję.")
             return
         self.window._demo = True
-        self.navigate(1)
+        self.navigate(0)
         self.window._start_analysis()
         if self.window._worker is None:
             self.window._demo = False
@@ -6155,7 +7497,8 @@ class Workspace(QWidget):
         self.rows.clear()
         for stamp, outcome in self.visible_records:
             date = datetime.fromtimestamp(stamp).strftime("%H:%M:%S")
-            self.rows.addItem(f"{date}  ·  {self.category(outcome)[1]}  ·  {action_name(outcome.action_id, grouped=True)}")
+            self.rows.addItem(f"{date}  ·  {self.category(outcome)[1]}  ·  "
+                              f"{action_name(outcome.action_id, grouped=True)}")
         executed = [action_name(outcome.action_id) for _, outcome in reversed(records) if outcome.executed]
         self.recent.setText("\n".join(executed[:4]) or "Brak wykonanych akcji w tej sesji.")
         self.export_button.setEnabled(bool(self.visible_records))
@@ -6199,7 +7542,6 @@ class Workspace(QWidget):
                                 QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             self.window._runtime.clear_history()
             self.refresh_history()
-
 
 ========== KONIEC PLIKU ==========
 
@@ -7407,6 +8749,64 @@ def test_fixed_orientation_does_not_reset_pipeline_every_frame(qapp):
         worker.stop()
         assert worker.wait(5000)
 
+
+========== KONIEC PLIKU ==========
+
+========== PLIK: tests\test_capture.py ==========
+from dataclasses import replace
+
+from src.gesture_assistant.gestures.capture import SampleDetector
+from src.gesture_assistant.gestures.definitions import Gesture
+from tests.gesture_samples import sample
+
+
+def shifted(hand, dx=0.0, dy=0.0):
+    points = tuple(replace(point, x=point.x + dx, y=point.y + dy) for point in hand.landmarks)
+    return replace(hand, landmarks=points)
+
+
+def test_pose_candidate_appears_after_stable_hold_and_survives_release():
+    detector = SampleDetector("FIST")
+    hand = sample(Gesture.FIST)
+    states = [detector.update((hand,), i * 50, 640, 480) for i in range(14)]
+    assert states[0] == "hold"
+    assert states[-1] == "ready"
+    row, area = detector.candidate
+    assert len(row) == 42 and len(area) == 2
+    assert detector.update((), 800, 640, 480) == "ready"
+    detector.reset()
+    assert detector.candidate is None and detector.state == "idle"
+
+
+def test_changing_hand_shape_is_not_a_pose_candidate():
+    detector = SampleDetector("FIST")
+    for i in range(20):
+        gesture = Gesture.FIST if i % 2 else Gesture.OPEN_PALM
+        detector.update((sample(gesture),), i * 50, 640, 480)
+    assert detector.candidate is None
+
+
+def test_pair_needs_two_hands():
+    detector = SampleDetector("DOUBLE_FIST")
+    left, right = sample(Gesture.FIST, "Left", dx=-0.2), sample(Gesture.FIST, "Right", dx=0.2)
+    assert detector.update((left,), 0, 640, 480) == "idle"
+    for i in range(14):
+        detector.update((left, right), 100 + i * 50, 640, 480)
+    assert detector.candidate is not None and len(detector.candidate[0]) == 86
+
+
+def test_swipe_candidate_waits_for_user_decision_and_rejects_jitter():
+    detector = SampleDetector("SWIPE_RIGHT")
+    for i in range(8):
+        detector.update((shifted(sample(Gesture.OPEN_PALM), dx=0.05 * i),), i * 60, 640, 480)
+    assert detector.candidate is not None
+    row, area = detector.candidate
+    assert area is None and row[0] >= 0.25
+    assert detector.update((), 700, 640, 480) == "ready"
+    wrong = SampleDetector("SWIPE_LEFT")
+    for i in range(8):
+        wrong.update((shifted(sample(Gesture.OPEN_PALM), dx=0.05 * i),), i * 60, 640, 480)
+    assert wrong.candidate is None
 
 ========== KONIEC PLIKU ==========
 
@@ -9654,7 +11054,7 @@ def test_workspace_navigation_and_empty_history(qapp, tmp_path):
             button.click()
             assert workspace.pages.currentIndex() == index
             assert button.isChecked()
-        workspace.navigate(2)
+        workspace.navigate(1)
         assert workspace.rows.count() == 0
         assert not workspace.export_button.isEnabled()
     finally:
@@ -9670,6 +11070,5 @@ def test_error_preserves_camera_failure_message(qapp, tmp_path):
         assert "Nie można otworzyć" in window._error_label.text()
     finally:
         window.close()
-
 
 ========== KONIEC PLIKU ==========

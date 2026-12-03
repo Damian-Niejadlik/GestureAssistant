@@ -8,6 +8,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QGraphicsOpacityEffect, QSizePolicy, QStackedWidget, QLabel,
+    QDoubleSpinBox, QFrame, QSpinBox,
 )
 
 from src.gesture_assistant.ui import tokens
@@ -220,3 +221,38 @@ class ExpiringLabel(QLabel):
 
     def setText(self, text):
         self.set_timed(text, 5000)
+
+
+class SpinBox(QSpinBox):
+    '''Pole liczbowe, które nie reaguje na kółko myszy.'''
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setKeyboardTracking(False)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class DoubleSpinBox(QDoubleSpinBox):
+    '''Pole liczbowe z ułamkami, które nie reaguje na kółko myszy.'''
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setKeyboardTracking(False)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+def flatten_scroll(area):
+    '''Usuwa własne tło obszaru przewijania, żeby wyglądał tak samo na każdym komputerze.'''
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setAutoFillBackground(False)
+    area.viewport().setAutoFillBackground(False)
+    area.viewport().setObjectName("ScrollViewport")
+    content = area.widget()
+    if content is not None:
+        content.setAutoFillBackground(False)
+        if not content.objectName():
+            content.setObjectName("ScrollContent")

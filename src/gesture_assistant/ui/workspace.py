@@ -14,7 +14,7 @@ from src.gesture_assistant.ui import tokens
 from src.gesture_assistant.ui.appearance import AppearancePage
 from src.gesture_assistant.ui.calibration import CalibrationPage
 from src.gesture_assistant.ui.display_names import PROFILES, action_name
-from src.gesture_assistant.ui.widgets import ComboBox, FadeStack, Toggle
+from src.gesture_assistant.ui.widgets import ComboBox, FadeStack, Toggle, flatten_scroll
 
 
 def label(text, role="secondary"):
@@ -110,6 +110,8 @@ class Workspace(QWidget):
         self.navigate(0)
         self.refresh_history()
         self.refresh_dashboard()
+        for area in window.findChildren(QScrollArea):
+            flatten_scroll(area)
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(icon, window)

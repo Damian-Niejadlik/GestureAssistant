@@ -5,9 +5,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget,
-    QVBoxLayout, QWidget, QFrame,
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget, QFrame,
 )
 
 from src.gesture_assistant.config.schema import validate_config
@@ -27,7 +26,9 @@ from src.gesture_assistant.integrations.teams import DEFAULT_SHORTCUTS as TEAMS_
 from src.gesture_assistant.ui.camera_view import CameraView
 from src.gesture_assistant.ui.display_names import GESTURES, PROFILES, action_name, gesture_name
 from src.gesture_assistant.ui.theme import get_stylesheet
-from src.gesture_assistant.ui.widgets import ComboBox, ExpiringLabel, Toggle
+from src.gesture_assistant.ui.widgets import (
+    ComboBox, DoubleSpinBox, ExpiringLabel, SpinBox, Toggle,
+)
 from src.gesture_assistant.ui.workspace import Workspace
 from src.gesture_assistant.vision.camera_worker import CameraWorker
 from src.gesture_assistant.vision.hand_provider import MediaPipeHandProvider
@@ -75,7 +76,7 @@ REASON_TRANSLATIONS = {
     "low_confidence": "Pewność gestu poniżej ustawionego progu",
     "tracking_quality_": "Jakość śledzenia nie pozwala wykonać akcji",
     "paused": "Pauza — akcje wstrzymane przez użytkownika",
-    "actions_disabled": "Akcje wyłączone w konfiguracji (safety.enabled=false)",
+    "actions_disabled": "Akcje są wyłączone w ustawieniach bezpieczeństwa",
     "action_not_allowed": "Akcja niedozwolona (brak w allowed_actions)",
     "sleep_disabled": "Uśpienie komputera zablokowane w ustawieniach",
     "unknown_or_stale_context": "Nieznana aplikacja docelowa (kliknij w docelowe okno)",
@@ -155,7 +156,7 @@ class MainWindow(QMainWindow):
         self._failed = False
 
 
-        self._camera_index = QSpinBox()
+        self._camera_index = SpinBox()
         self._camera_index.setRange(0, 32)
         self._camera_index.setValue(self._config["camera"]["index"])
         self._start_button = QPushButton("Start")
@@ -360,6 +361,32 @@ class MainWindow(QMainWindow):
         self._signal_row_widgets = {}
         self._refresh_bindings_table()
 
+    def _seconds_spin(self, low, high, step, value_ms):
+        spin = DoubleSpinBox()
+        spin.setDecimals(2)
+        spin.setRange(low, high)
+        spin.setSingleStep(step)
+        spin.setSuffix(" s")
+        spin.setValue(value_ms / 1000)
+        return spin
+
+    def _add_setting(self, form, title, hint, field):
+        caption = QWidget()
+        caption_layout = QVBoxLayout(caption)
+        caption_layout.setContentsMargins(0, 0, 0, 0)
+        caption_layout.setSpacing(2)
+        name = QLabel(title)
+        name.setProperty("role", "h3")
+        description = QLabel(hint)
+        description.setWordWrap(True)
+        description.setProperty("role", "secondary")
+        caption_layout.addWidget(name)
+        caption_layout.addWidget(description)
+        field.setMinimumWidth(180)
+        field.setMaximumWidth(240)
+        form.addRow(caption)
+        form.addRow(field)
+
     def _build_settings_tab(self) -> None:
         self._settings_tab = QWidget()
         layout = QVBoxLayout()
@@ -369,20 +396,30 @@ class MainWindow(QMainWindow):
         container = QWidget()
         form_layout = QVBoxLayout()
 
-        camera_group = QGroupBox("Kamera i wydajność")
+        camera_group = QGroupBox("Parametry obrazu")
         camera_form = QFormLayout(camera_group)
+        camera_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        camera_form.setVerticalSpacing(16)
         self._camera_fields = {}
-        for key, title, low, high in (
-            ("index", "Kamera", self._camera_index.minimum(), self._camera_index.maximum()),
-            ("fps_limit", "Docelowa liczba klatek na sekundę", 5, 60),
-            ("width", "Szerokość obrazu", 320, 3840),
-            ("height", "Wysokość obrazu", 240, 2160),
+        for key, title, hint, suffix, low, high in (
+            ("index", "Kamera",
+             "Numer kamery w komputerze. Zwykle 0 to kamera wbudowana, a 1 to dodatkowa.",
+             "", self._camera_index.minimum(), self._camera_index.maximum()),
+            ("fps_limit", "Płynność obrazu",
+             "Ile klatek na sekundę analizuje program. Więcej oznacza płynniej, ale też większe "
+             "obciążenie komputera. Zalecane: 30.", " kl./s", 5, 60),
+            ("width", "Szerokość obrazu",
+             "Rozdzielczość pozioma. Mniejsza wartość działa szybciej. Zalecane: 1280.",
+             " px", 320, 3840),
+            ("height", "Wysokość obrazu",
+             "Rozdzielczość pionowa. Zalecane: 720.", " px", 240, 2160),
         ):
-            field = QSpinBox()
+            field = SpinBox()
             field.setRange(low, high)
+            field.setSuffix(suffix)
             field.setValue(self._config["camera"][key])
             self._camera_fields[key] = field
-            camera_form.addRow(title, field)
+            self._add_setting(camera_form, title, hint, field)
         camera_hint = QLabel(
             "Nowe parametry kamery obowiązują od kolejnego uruchomienia sesji."
         )
@@ -391,64 +428,71 @@ class MainWindow(QMainWindow):
         camera_form.addRow(camera_hint)
         self._camera_settings_group = camera_group
 
-
-        swipe_group = QGroupBox("Czułość i detekcja ruchu (Swipe)")
+        swipe_group = QGroupBox("Ruchy dłoni")
         swipe_form = QFormLayout()
-        self._swipe_dist_spin = QDoubleSpinBox()
-        self._swipe_dist_spin.setRange(0.05, 0.80)
-        self._swipe_dist_spin.setSingleStep(0.05)
-        self._swipe_dist_spin.setValue(self._config["thresholds"].get("swipe_distance", 0.25))
-        swipe_form.addRow("Minimalny dystans swipe (ułamek kadru):", self._swipe_dist_spin)
-
-        self._swipe_dur_spin = QSpinBox()
-        self._swipe_dur_spin.setRange(200, 3000)
-        self._swipe_dur_spin.setSingleStep(50)
-        self._swipe_dur_spin.setValue(self._config["thresholds"].get("swipe_max_duration_ms", 700))
-        swipe_form.addRow("Maksymalny czas trwania swipe (ms):", self._swipe_dur_spin)
-
-        self._motion_cd_spin = QSpinBox()
-        self._motion_cd_spin.setRange(1500, 30000)
-        self._motion_cd_spin.setSingleStep(100)
-        self._motion_cd_spin.setValue(self._config["thresholds"]["motion_cooldown_ms"])
-        swipe_form.addRow("Cooldown po ruchu swipe (ms):", self._motion_cd_spin)
+        swipe_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        swipe_form.setVerticalSpacing(16)
+        thresholds = self._config["thresholds"]
+        self._swipe_dist_spin = SpinBox()
+        self._swipe_dist_spin.setRange(5, 80)
+        self._swipe_dist_spin.setSingleStep(5)
+        self._swipe_dist_spin.setSuffix(" %")
+        self._swipe_dist_spin.setValue(round(thresholds.get("swipe_distance", 0.25) * 100))
+        self._add_setting(
+            swipe_form, "Jak daleko przesunąć dłoń",
+            "Długość ruchu jako część szerokości obrazu. Mniejsza wartość rozpoznaje ruch łatwiej, "
+            "ale zwiększa ryzyko przypadkowych ruchów. Zalecane: 25%.", self._swipe_dist_spin)
+        self._swipe_dur_spin = self._seconds_spin(0.2, 3.0, 0.1, thresholds.get("swipe_max_duration_ms", 700))
+        self._add_setting(
+            swipe_form, "Maksymalny czas jednego ruchu",
+            "Ruch musi zmieścić się w tym czasie. Dłuższy czas pozwala na wolniejsze ruchy. "
+            "Zalecane: 0,7 s.", self._swipe_dur_spin)
+        self._motion_cd_spin = self._seconds_spin(1.5, 30.0, 0.5, thresholds["motion_cooldown_ms"])
+        self._add_setting(
+            swipe_form, "Przerwa po rozpoznanym ruchu",
+            "Po ruchu program chwilę czeka, żeby nie wykonać tej samej akcji dwa razy. "
+            "Zalecane: 1,5 s.", self._motion_cd_spin)
         swipe_group.setLayout(swipe_form)
         form_layout.addWidget(swipe_group)
 
-
-        static_group = QGroupBox("Stabilizacja gestów statycznych")
+        static_group = QGroupBox("Gesty nieruchome")
         static_form = QFormLayout()
-        self._hold_ms_spin = QSpinBox()
-        self._hold_ms_spin.setRange(700, 5000)
-        self._hold_ms_spin.setSingleStep(50)
-        self._hold_ms_spin.setValue(self._config["thresholds"]["gesture_hold_ms"])
-        static_form.addRow("Czas wymaganej stabilizacji gestu (ms):", self._hold_ms_spin)
-
-        self._action_cd_spin = QSpinBox()
-        self._action_cd_spin.setRange(2000, 30000)
-        self._action_cd_spin.setSingleStep(200)
-        self._action_cd_spin.setValue(self._config["thresholds"]["action_cooldown_ms"])
-        static_form.addRow("Cooldown po wykonaniu akcji (ms):", self._action_cd_spin)
-
-        self._conf_spin = QDoubleSpinBox()
-        self._conf_spin.setRange(0.10, 1.00)
-        self._conf_spin.setSingleStep(0.05)
-        self._conf_spin.setValue(self._config["thresholds"]["min_confidence"])
-        static_form.addRow("Minimalny próg pewności (confidence):", self._conf_spin)
+        static_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        static_form.setVerticalSpacing(16)
+        self._hold_ms_spin = self._seconds_spin(0.7, 5.0, 0.1, thresholds["gesture_hold_ms"])
+        self._add_setting(
+            static_form, "Jak długo trzymać gest",
+            "Gest trzeba pokazać nieruchomo przez ten czas, zanim zostanie uznany. Dłuższy czas "
+            "oznacza mniej przypadkowych akcji. Zalecane: 0,7 s.", self._hold_ms_spin)
+        self._action_cd_spin = self._seconds_spin(2.0, 30.0, 0.5, thresholds["action_cooldown_ms"])
+        self._add_setting(
+            static_form, "Przerwa po wykonaniu akcji",
+            "Czas, przez który kolejny gest nie może niczego uruchomić po wykonanej akcji. "
+            "Zalecane: 2 s.", self._action_cd_spin)
+        self._conf_spin = SpinBox()
+        self._conf_spin.setRange(10, 100)
+        self._conf_spin.setSingleStep(5)
+        self._conf_spin.setSuffix(" %")
+        self._conf_spin.setValue(round(thresholds["min_confidence"] * 100))
+        self._add_setting(
+            static_form, "Wymagana pewność rozpoznania",
+            "Jak pewny musi być program, że widzi właśnie ten gest. Wyższa wartość to mniej "
+            "pomyłek, ale gest trzeba pokazywać wyraźniej. Zalecane: 70%.", self._conf_spin)
         static_group.setLayout(static_form)
         form_layout.addWidget(static_group)
 
 
         safety_group = QGroupBox("Polityka bezpieczeństwa i wykonanie")
         safety_vbox = QVBoxLayout()
-        self._safety_enabled_check = Toggle("Włącz wykonywanie akcji (safety.enabled)")
+        self._safety_enabled_check = Toggle("Pozwól aplikacji wykonywać akcje")
         self._safety_enabled_check.setChecked(self._config["safety"]["enabled"])
         safety_vbox.addWidget(self._safety_enabled_check)
 
-        self._dry_run_check = Toggle("Symulacja — rozpoznawaj gesty bez wykonywania akcji")
+        self._dry_run_check = Toggle("Tryb symulacji: rozpoznawaj gesty, ale nic nie wykonuj")
         self._dry_run_check.setChecked(self._config["execution"]["dry_run"])
         safety_vbox.addWidget(self._dry_run_check)
 
-        self._sleep_check = Toggle("Zezwól na uśpienie komputera (safety.sleep_computer)")
+        self._sleep_check = Toggle("Pozwól na uśpienie komputera gestem")
         self._sleep_check.setChecked(self._config["safety"]["sleep_computer"])
         safety_vbox.addWidget(self._sleep_check)
         confirmation_hint = QLabel(
@@ -470,23 +514,12 @@ class MainWindow(QMainWindow):
         self._safety_settings_group = safety_group
 
 
-        conv_group = QGroupBox("Konwencja kierunków kamery i swipe")
+        conv_group = QGroupBox("Kierunki ruchów")
         conv_layout = QVBoxLayout()
         conv_text = QLabel(
-            "<b>Konwencja kierunków i podgląd kamery:</b><br>"
-            "• <b>SWIPE_RIGHT:</b> ruch w prawo w układzie współrzędnych obrazu "
-            "(wartość x rośnie).<br>"
-            "• <b>SWIPE_LEFT:</b> ruch w lewo w układzie współrzędnych obrazu "
-            "(wartość x maleje).<br>"
-            "• <b>SWIPE_UP:</b> ruch w górę w układzie współrzędnych obrazu "
-            "(wartość y maleje ku górze).<br>"
-            "• <b>SWIPE_DOWN:</b> ruch w dół w układzie współrzędnych obrazu "
-            "(wartość y rośnie ku dołowi).<br><br>"
-            "<i>Uwaga dot. widoku lustrzanego:</i> Podgląd kamery wyświetla naturalny "
-            "strumień kamery bez programowego odwracania. Przy siedzeniu naprzeciw obiektywu, "
-            "przesunięcie dłoni w Twoją prawą stronę przesuwa ją w lewo na matrycy (SWIPE_LEFT). "
-            "W przypadku włączenia widoku lustrzanego (mirror) kierunki osi poziomej "
-            "byłyby wizualnie odwrócone."
+            "Ruchy w lewo, w prawo, w górę i w dół są oceniane tak, jak widać je na obrazie z "
+            "kamery. Jeśli ruch w prawo jest rozpoznawany jako ruch w lewo, włącz albo wyłącz "
+            "opcję „Lustro” na ekranie Sterowanie i sprawdź ruchy w zakładce Kalibracja."
         )
         conv_text.setWordWrap(True)
         conv_layout.addWidget(conv_text)
@@ -817,12 +850,12 @@ class MainWindow(QMainWindow):
             self._error_label.setText("Zakończ demo przed zmianą ustawień lub wznowieniem akcji.")
             return
         new_config = deepcopy(self._config)
-        new_config["thresholds"]["swipe_distance"] = round(self._swipe_dist_spin.value(), 2)
-        new_config["thresholds"]["swipe_max_duration_ms"] = int(self._swipe_dur_spin.value())
-        new_config["thresholds"]["motion_cooldown_ms"] = int(self._motion_cd_spin.value())
-        new_config["thresholds"]["gesture_hold_ms"] = int(self._hold_ms_spin.value())
-        new_config["thresholds"]["action_cooldown_ms"] = int(self._action_cd_spin.value())
-        new_config["thresholds"]["min_confidence"] = round(self._conf_spin.value(), 2)
+        new_config["thresholds"]["swipe_distance"] = round(self._swipe_dist_spin.value() / 100, 2)
+        new_config["thresholds"]["swipe_max_duration_ms"] = round(self._swipe_dur_spin.value() * 1000)
+        new_config["thresholds"]["motion_cooldown_ms"] = round(self._motion_cd_spin.value() * 1000)
+        new_config["thresholds"]["gesture_hold_ms"] = round(self._hold_ms_spin.value() * 1000)
+        new_config["thresholds"]["action_cooldown_ms"] = round(self._action_cd_spin.value() * 1000)
+        new_config["thresholds"]["min_confidence"] = round(self._conf_spin.value() / 100, 2)
 
         self._apply_configuration(new_config)
         self._settings_notice.setText(self._error_label.text())
@@ -834,12 +867,12 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return
-        self._swipe_dist_spin.setValue(0.25)
-        self._swipe_dur_spin.setValue(700)
-        self._motion_cd_spin.setValue(1500)
-        self._hold_ms_spin.setValue(700)
-        self._action_cd_spin.setValue(2000)
-        self._conf_spin.setValue(0.70)
+        self._swipe_dist_spin.setValue(25)
+        self._swipe_dur_spin.setValue(0.7)
+        self._motion_cd_spin.setValue(1.5)
+        self._hold_ms_spin.setValue(0.7)
+        self._action_cd_spin.setValue(2.0)
+        self._conf_spin.setValue(70)
         self._error_label.setText(
             "Przywrócono zalecane parametry czułości (kliknij 'Zapisz parametry' aby utrwalić)."
         )
@@ -983,7 +1016,7 @@ class MainWindow(QMainWindow):
                 choice = QMessageBox.question(
                     self,
                     "Akcje wyłączone",
-                    "Wykonywanie akcji jest wyłączone w konfiguracji (safety.enabled=false).\n"
+                    "Wykonywanie akcji jest wyłączone w ustawieniach bezpieczeństwa.\n"
                     "Czy chcesz włączyć obsługę akcji teraz?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
@@ -994,7 +1027,7 @@ class MainWindow(QMainWindow):
                         return
                 else:
                     self._error_label.setText(
-                        "Akcje wyłączone: ustaw safety.enabled w konfiguracji."
+                        "Akcje są wyłączone. Włącz je w Ustawienia → Bezpieczeństwo."
                     )
                     return
             live = not self._config["execution"]["dry_run"]
